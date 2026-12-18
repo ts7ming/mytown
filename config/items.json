@@ -1,0 +1,46 @@
+{
+  "elements": [
+    { "name": "金", "label": "Metal", "desc": "金属矿物，可打造工具" },
+    { "name": "木", "label": "Wood",  "desc": "植物与木材，农作与工具的基础" },
+    { "name": "水", "label": "Water", "desc": "灌溉与饮用" },
+    { "name": "火", "label": "Fire",  "desc": "烹饪与加工" },
+    { "name": "土", "label": "Earth", "desc": "耕地与播种" }
+  ],
+  "items": [
+    { "name": "wood",     "label": "木材",   "category": "material", "element": "木" },
+    { "name": "ore",      "label": "矿石",   "category": "material", "element": "金" },
+    { "name": "water",    "label": "水",     "category": "material", "element": "水" },
+    { "name": "firewood", "label": "柴火",   "category": "material", "element": "火" },
+    { "name": "seed",     "label": "种子",   "category": "seed",     "element": "土" },
+    { "name": "crop",     "label": "谷物",   "category": "food_raw", "element": "木" },
+    { "name": "food",     "label": "食物",   "category": "food",     "element": "火", "nutrition": 60 },
+    { "name": "egg",      "label": "鸡蛋",   "category": "food",     "element": "土", "nutrition": 40 },
+    { "name": "milk",     "label": "牛奶",   "category": "food",     "element": "水", "nutrition": 50 },
+    { "name": "wool",     "label": "羊毛",   "category": "material", "element": "木" },
+    { "name": "chess_set","label": "棋具",   "category": "entertainment", "element": "木" },
+    { "name": "instrument","label":"乐器",  "category": "entertainment", "element": "火" },
+    { "name": "ale",      "label": "麦酒",   "category": "entertainment", "element": "水" },
+    { "name": "tea",      "label": "茶叶",   "category": "entertainment", "element": "水" },
+    { "name": "costume",  "label": "戏服",   "category": "entertainment", "element": "土" },
+    { "name": "charcoal", "label": "木炭",   "category": "material", "element": "火" },
+    { "name": "iron",     "label": "铁锭",   "category": "material", "element": "金" },
+    { "name": "clay",     "label": "黏土",   "category": "material", "element": "土" },
+    { "name": "hammer",   "label": "锤子",   "category": "tool",     "element": "金" },
+    { "name": "hoe",      "label": "锄头",   "category": "tool",     "element": "金" },
+    { "name": "pot",      "label": "铁锅",   "category": "tool",     "element": "金" },
+    { "name": "axe",      "label": "斧头",   "category": "tool",     "element": "金" }
+  ],
+  "recipes": [
+    { "name": "make_hammer", "label": "打造锤子", "output": "hammer", "qty": 1, "tool": null,     "inputs": { "ore": 2, "wood": 1 } },
+    { "name": "make_hoe",    "label": "打造锄头", "output": "hoe",    "qty": 1, "tool": "hammer", "inputs": { "ore": 2, "wood": 2 } },
+    { "name": "make_pot",    "label": "打造铁锅", "output": "pot",    "qty": 1, "tool": "hammer", "inputs": { "ore": 3 } },
+    { "name": "make_axe",    "label": "打造斧头", "output": "axe",    "qty": 1, "tool": "hammer", "inputs": { "ore": 2, "wood": 1 } },
+    { "name": "cook_food",   "label": "烹饪食物", "output": "food",   "qty": 4, "tool": "pot",    "element": "火", "inputs": { "crop": 2, "firewood": 1 } }
+  ],
+  "tool_targets": { "hammer": 1, "hoe": 1, "pot": 1, "axe": 1 },
+  "element_recipes": [
+    { "name": "make_charcoal", "label": "烧制木炭", "elements": ["木", "火"], "inputs": { "wood": 2 }, "output": "charcoal", "qty": 2, "target": 20 },
+    { "name": "smelt_iron",    "label": "冶炼铁锭", "elements": ["金", "火"], "inputs": { "ore": 2, "firewood": 1 }, "output": "iron", "qty": 1, "target": 10 },
+    { "name": "make_clay",     "label": "和泥制陶", "elements": ["土", "水"], "inputs": { "water": 1, "seed": 1 }, "output": "clay", "qty": 2, "target": 10 }
+  ]
+}

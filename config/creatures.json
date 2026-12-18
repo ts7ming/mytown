@@ -1,0 +1,10 @@
+{
+  "animals": [
+    { "name": "鸡", "label": "鸡", "color": "#57606a", "feed": "crop", "product": "egg",  "product_qty": 1, "hunger_per_tick": 1, "eat_threshold": 8,  "produce_ratio": 0.5 },
+    { "name": "牛", "label": "牛", "color": "#8b6f47", "feed": "crop", "product": "milk", "product_qty": 2, "hunger_per_tick": 2, "eat_threshold": 12, "produce_ratio": 0.5 },
+    { "name": "羊", "label": "羊", "color": "#d4a72c", "feed": "crop", "product": "wool", "product_qty": 1, "hunger_per_tick": 1, "eat_threshold": 10, "produce_ratio": 0.5 }
+  ],
+  "initial_animals": [
+    { "kind": "鸡" }, { "kind": "鸡" }, { "kind": "牛" }, { "kind": "羊" }
+  ]
+}

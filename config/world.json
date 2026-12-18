@@ -1,0 +1,116 @@
+{
+  "world": {
+    "name": "mytown",
+    "hunger_per_tick": 2.0,
+    "eat_threshold": 25.0,
+    "starvation_death_at": 100.0,
+    "nutrition_per_food": 60.0,
+    "seed_growth_ticks": 5,
+    "yield_per_harvest": 8,
+    "seed_per_harvest": 1,
+    "plots": 4,
+    "initial_warehouse": {
+      "wood": 6, "ore": 8, "seed": 6,
+      "chess_set": 1, "instrument": 1, "ale": 3, "tea": 3, "costume": 1
+    },
+    "mood_decay_per_work": 0.2,
+    "mood_gain_per_hobby": 15,
+    "forced_rest_mood": 5,
+    "rest_rotation_ticks": 30,
+    "rest_location": "residence"
+  },
+  "map": {
+    "width": 30,
+    "height": 18,
+    "move_speed": 3,
+    "locations": {
+      "home":         { "x": 15, "y": 9,  "label": "镇中心", "color": "#656d76", "desc": "居民聚居的中心广场，人们在此相遇、成婚与休憩。" },
+      "school":       { "x": 22, "y": 4,  "label": "学堂",   "color": "#0969da", "desc": "学者授课之所，未成年人在此积累教育、提升技能。" },
+      "market":       { "x": 24, "y": 9,  "label": "市集",   "color": "#bc4c00", "desc": "商人买卖货物的地方，价格随供需波动。" },
+      "workshop":     { "x": 7,  "y": 4,  "label": "工坊",   "color": "#8250df", "desc": "工匠打造工具、冶炼金属与烧制陶器的工作点。" },
+      "kitchen":      { "x": 26, "y": 4,  "label": "厨房",   "color": "#9a6700", "desc": "厨师烹饪食物的场所，需要铁锅与柴火。" },
+      "field":        { "x": 15, "y": 15, "label": "农田",   "color": "#1a7f37", "desc": "农民播种灌溉与收割的耕地，动物也来此觅食。" },
+      "pasture":      { "x": 24, "y": 15, "label": "牧场",   "color": "#2da44e", "desc": "动物吃饱后返回休息并产出蛋、奶、羊毛。" },
+      "tree":         { "x": 4,  "y": 12, "label": "树林",   "color": "#1a7f37", "desc": "采集木材的林地，树木会随季节再生。" },
+      "ore_vein":     { "x": 4,  "y": 6,  "label": "矿脉",   "color": "#57606a", "desc": "蕴藏矿石的岩层，是打造工具的材料来源。" },
+      "water_well":   { "x": 10, "y": 9,  "label": "水井",   "color": "#0969da", "desc": "全镇共享的水源，用于灌溉与日常。" },
+      "forest":       { "x": 4,  "y": 16, "label": "柴林",   "color": "#116329", "desc": "收集柴火的林地，烹饪离不开这里。" },
+      "wild_field":   { "x": 27, "y": 16, "label": "野地",   "color": "#2da44e", "desc": "采集野生种子的草地。" },
+      "tavern":       { "x": 11, "y": 5,  "label": "酒馆",   "color": "#bc4c00", "desc": "供应麦酒的娱乐场所，畅饮可快速恢复心情。" },
+      "teahouse":     { "x": 18, "y": 13, "label": "茶馆",   "color": "#2da44e", "desc": "安静的茶室，品茶闲谈最能抚慰疲惫。" },
+      "theater":      { "x": 28, "y": 10, "label": "戏台",   "color": "#8250df", "desc": "需要戏服才能登台演出，观赏者可获得愉悦。" },
+      "chess_garden": { "x": 8,  "y": 16, "label": "棋亭",   "color": "#0969da", "desc": "林间棋亭，需棋具对弈，静心者常来此地。" },
+      "residence":    { "x": 18, "y": 7,  "label": "居民区", "color": "#b0885a", "desc": "居民起居的房屋群落，轮休时人们会回到这里安心休息。" }
+    },
+    "river": [
+      { "x1": 0, "y1": 7, "x2": 2, "y2": 7 },
+      { "x1": 2, "y1": 7, "x2": 2, "y2": 8 },
+      { "x1": 2, "y1": 8, "x2": 8, "y2": 8 },
+      { "x1": 8, "y1": 8, "x2": 8, "y2": 11 },
+      { "x1": 8, "y1": 11, "x2": 25, "y2": 11 },
+      { "x1": 25, "y1": 11, "x2": 25, "y2": 12 },
+      { "x1": 25, "y1": 12, "x2": 29, "y2": 12 }
+    ],
+    "bridges": [
+      { "x": 4, "y": 8 },
+      { "x": 15, "y": 11 },
+      { "x": 18, "y": 11 },
+      { "x": 24, "y": 11 },
+      { "x": 28, "y": 12 }
+    ]
+  },
+  "resource_nodes": [
+    { "kind": "tree",       "item": "wood",     "amount": 8, "max": 20, "regen": 1 },
+    { "kind": "ore_vein",   "item": "ore",      "amount": 8, "max": 20, "regen": 1 },
+    { "kind": "water_well", "item": "water",    "amount": 8, "max": 20, "regen": 2 },
+    { "kind": "forest",     "item": "firewood", "amount": 8, "max": 20, "regen": 1 },
+    { "kind": "wild_field", "item": "seed",     "amount": 8, "max": 20, "regen": 1 }
+  ],
+  "climate": {
+    "ticks_per_season": 20,
+    "seasons": ["春", "夏", "秋", "冬"],
+    "season_elements": { "春": "木", "夏": "火", "秋": "金", "冬": "水" },
+    "weather_by_element": { "木": "风", "火": "旱", "金": "霜", "水": "雨", "土": "阴" },
+    "weather_rotation_ticks": 5,
+    "weather_effects": {
+      "雨": { "water": 2, "growth": 0 }, "旱": { "water": -2, "growth": -1 },
+      "风": { "water": 0, "growth": 0 }, "霜": { "water": 0, "growth": -1 },
+      "阴": { "water": 0, "growth": 0 }
+    },
+    "season_effects": {
+      "春": { "growth": 1, "regen": 1.3, "hunger": 1.0 },
+      "夏": { "growth": 1, "regen": 1.2, "hunger": 1.0 },
+      "秋": { "growth": 0, "regen": 1.0, "hunger": 1.0 },
+      "冬": { "growth": -1, "regen": 0.5, "hunger": 1.3 }
+    }
+  },
+  "lifespan": { "agent_max_age": 1000, "animal_max_age": { "鸡": 500, "牛": 600, "羊": 550 } },
+  "population": {
+    "adult_age": 60,
+    "marriage_age": 60,
+    "fertile_age_max": 400,
+    "birth_interval": 80,
+    "birth_food_cost": 8,
+    "education_per_tick": 1,
+    "education_per_skill": 10,
+    "skill_bonus_per": 10
+  },
+  "market": {
+    "initial_gold": 200,
+    "price_impact": 0.05,
+    "reversion_rate": 0.1,
+    "base_prices": {
+      "wood": 2, "ore": 3, "water": 1, "firewood": 2, "seed": 3,
+      "crop": 4, "food": 8, "egg": 6, "milk": 7, "wool": 6,
+      "charcoal": 5, "iron": 12, "clay": 4,
+      "chess_set": 14, "instrument": 18, "ale": 4, "tea": 5, "costume": 16,
+      "hammer": 20, "hoe": 18, "pot": 25, "axe": 15
+    },
+    "stock_targets": {
+      "wood": 12, "ore": 12, "water": 8, "firewood": 8, "seed": 8,
+      "crop": 12, "food": 30, "egg": 10, "milk": 10, "wool": 8,
+      "charcoal": 20, "iron": 10, "clay": 10,
+      "chess_set": 2, "instrument": 1, "ale": 6, "tea": 6, "costume": 1
+    }
+  }
+}

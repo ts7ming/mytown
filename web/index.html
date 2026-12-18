@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mytown · 世界模拟</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<header>
+  <h1 id="world-name">mytown</h1>
+  <div class="stats">
+    <div class="stat"><span>TICK</span><strong id="tick">-</strong></div>
+    <div class="stat"><span>季节</span><strong id="season">-</strong></div>
+    <div class="stat"><span>天气</span><strong id="weather">-</strong></div>
+    <div class="stat"><span>人口</span><strong id="population">-</strong></div>
+    <div class="stat"><span>国库</span><strong id="gold">-</strong></div>
+    <div class="stat"><span>状态</span><strong id="status">-</strong></div>
+  </div>
+  <div class="actions">
+    <button id="pause">暂停</button>
+    <button id="admin-toggle" class="ghost">后台</button>
+  </div>
+</header>
+
+<main>
+  <div id="sim-view" class="sim-layout">
+    <div class="sim-main">
+      <div class="canvas-wrap"><canvas id="world" width="960" height="576"></canvas></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <aside class="side-panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="events">事件</button>
+        <button class="tab" data-tab="people">人物</button>
+        <button class="tab" data-tab="relations">关系</button>
+      </div>
+      <div id="tab-events" class="tab-content"><ul id="side-events"></ul></div>
+      <div id="tab-people" class="tab-content" hidden><div id="people-list"></div></div>
+      <div id="tab-relations" class="tab-content" hidden><div id="relations-list"></div></div>
+    </aside>
+  </div>
+
+  <div id="admin-view" class="dashboard" hidden>
+    <div class="row">
+      <section><h2>仓库</h2><div class="grid" id="warehouse"></div></section>
+      <section><h2>物价</h2><div class="grid" id="prices"></div></section>
+    </div>
+    <div class="row">
+      <section><h2>居民</h2><table id="agents"></table></section>
+      <section><h2>动物</h2><table id="animals"></table></section>
+    </div>
+    <div class="row">
+      <section><h2>耕地</h2><table id="plots"></table></section>
+      <section><h2>资源点</h2><table id="nodes"></table></section>
+    </div>
+    <div class="row">
+      <section><h2>事件日志</h2><ul id="events"></ul></section>
+      <section><h2>交易记录</h2><ul id="trades"></ul></section>
+    </div>
+  </div>
+</main>
+
+<div id="tooltip" class="tooltip" hidden></div>
+<script src="/js/config.js"></script>
+<script src="/js/map.js"></script>
+<script src="/js/dashboard.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

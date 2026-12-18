@@ -1,0 +1,125 @@
+"""常驻 Web 服务：后台推进世界，提供状态 API 与静态前端。"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from .registry import Registry
+from .world import World
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+}
+
+
+class WorldApp:
+    def __init__(self, registry: Registry, db_path: str, tick_seconds: float = 1.0,
+                 reset: bool = False):
+        self.world = World(registry, db_path)
+        self.world.initialize(reset=reset)
+        self.tick_seconds = max(0.05, float(tick_seconds))
+        self.running = True
+        self.lock = threading.RLock()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="world-ticker")
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            time.sleep(self.tick_seconds)
+            if self.running:
+                with self.lock:
+                    self.world.step()
+
+    def is_running(self) -> bool:
+        return self.running
+
+    def set_running(self, value: bool) -> None:
+        self.running = bool(value)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self.lock:
+            state = self.world.snapshot(self.running)
+        return state
+
+    def close(self) -> None:
+        self.set_running(False)
+        self.world.db.close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    app: WorldApp
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, payload: Dict[str, Any], status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send(status, body, "application/json; charset=utf-8")
+
+    def _static(self, relative: str) -> None:
+        path = (WEB_DIR / relative).resolve()
+        if not str(path).startswith(str(WEB_DIR.resolve())) or not path.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        content_type = STATIC_TYPES.get(path.suffix, mimetypes.guess_type(path)[0] or "text/plain")
+        self._send(200, path.read_bytes(), content_type)
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0].lstrip("/") or "index.html"
+        if path == "api/state":
+            self._json(self.app.snapshot())
+        elif path == "favicon.ico":
+            self._send(204, b"", "text/plain")
+        else:
+            self._static(path)
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path == "/api/pause":
+            self.app.set_running(False)
+            self._json({"running": False})
+        elif path == "/api/resume":
+            self.app.set_running(True)
+            self._json({"running": True})
+        else:
+            self._json({"error": "not found"}, 404)
+
+
+def serve(config_dir: str, db_path: str, host: str = "127.0.0.1", port: int = 8000,
+          tick_seconds: float = 1.0, reset: bool = False) -> None:
+    if db_path != ":memory:":
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    registry = Registry.load(config_dir)
+    app = WorldApp(registry, db_path, tick_seconds, reset=reset)
+    Handler.app = app
+    app.start()
+
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    print(f"{registry.rules['name']}已启动: http://{host}:{port}")
+    print(f"每 {app.tick_seconds}s 推进一个 tick | 数据文件: {db_path} | Ctrl+C 停止")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在停止...")
+    finally:
+        httpd.server_close()
+        app.close()

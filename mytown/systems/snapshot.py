@@ -1,0 +1,126 @@
+"""快照系统：把世界状态整理为前端所需的统一数据结构。"""
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+from .core import System
+
+
+class SnapshotSystem(System):
+    def _rows(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+        return [dict(row) for row in self.world.db.query(sql, params)]
+
+    def build(self, running: bool = False) -> Dict[str, Any]:
+        world = self.world
+        registry = world.registry
+        db = world.db
+
+        agents = self._rows(
+            "SELECT id,name,profession,gender,spouse_id,parent_id,education,skill,"
+            "personality,hobby,preference,mood,hunger,task,alive,age,x,y,target_x,target_y,travel_ticks "
+            "FROM agents ORDER BY id"
+        )
+        for agent in agents:
+            definition = registry.professions.get(agent["profession"])
+            agent["profession_label"] = definition.label if definition else agent["profession"]
+            agent["color"] = definition.color if definition else "#656d76"
+            hobby = registry.hobbies.get(agent["hobby"])
+            agent["hobby_label"] = hobby.label if hobby else agent["hobby"]
+            agent["hobby_desc"] = hobby.desc if hobby else ""
+            agent["preference_label"] = world.label(agent["preference"]) if agent["preference"] else "-"
+
+        by_id = {agent["id"]: agent for agent in agents}
+        for agent in agents:
+            spouse = by_id.get(agent["spouse_id"])
+            parent = by_id.get(agent["parent_id"])
+            agent["spouse_name"] = spouse["name"] if spouse else "-"
+            agent["parent_name"] = parent["name"] if parent else "-"
+            agent["children"] = [child["name"] for child in agents if child["parent_id"] == agent["id"]]
+            family = f"配偶 {spouse['name']}。" if spouse else "未婚。"
+            if agent["children"]:
+                family += f"子女 {len(agent['children'])} 人。"
+            agent["bio"] = (
+                f"{agent['name']}，{agent['age']}岁{agent['gender']}性"
+                f"{agent['profession_label']}。性格{agent['personality']}，"
+                f"爱好{agent['hobby_label']}，偏好{agent['preference_label']}。"
+                f"{family}技能{agent['skill']}，教育{agent['education']}，"
+                f"心情{round(agent['mood'])}。当前{agent['task']}。"
+            )
+
+        relationships = []
+        for agent in agents:
+            spouse = by_id.get(agent["spouse_id"])
+            if spouse and agent["id"] < spouse["id"]:
+                relationships.append({
+                    "type": "婚姻", "a": agent["name"], "b": spouse["name"],
+                    "detail": "配偶",
+                })
+            parent = by_id.get(agent["parent_id"])
+            if parent:
+                relationships.append({
+                    "type": "亲子", "a": parent["name"], "b": agent["name"],
+                    "detail": f"{agent['gender']}·{agent['profession_label']}",
+                })
+
+        animals = self._rows(
+            "SELECT id,kind,hunger,alive,age,x,y,target_x,target_y,travel_ticks FROM animals ORDER BY id"
+        )
+        for animal in animals:
+            definition = registry.animals.get(animal["kind"])
+            animal["color"] = definition.color if definition else "#57606a"
+
+        plots = []
+        for plot in self._rows("SELECT id,crop,growth,water,grow_need FROM plots ORDER BY id"):
+            plots.append({**plot, **world.plot_location(plot["id"])})
+
+        nodes = []
+        for node in self._rows(
+            "SELECT kind,item,amount,max_amount FROM resource_nodes ORDER BY id"
+        ):
+            nodes.append({**node, "label": world.label(node["item"]), **world.location(node["kind"])})
+
+        prices = [
+            {
+                "item": row["item"], "label": world.label(row["item"]),
+                "base": round(row["base_price"], 2), "current": round(row["current_price"], 2),
+            }
+            for row in self._rows("SELECT item,base_price,current_price FROM market_prices ORDER BY item")
+        ]
+
+        return {
+            "tick": world.tick(),
+            "season": world.world_value("season") or "-",
+            "weather": world.world_value("weather") or "-",
+            "gold": round(world.gold(), 2),
+            "running": running,
+            "world_name": registry.rules["name"],
+            "map": {
+                "width": int(registry.map_config["width"]),
+                "height": int(registry.map_config["height"]),
+                "river": registry.map_config.get("river", []),
+                "bridges": registry.map_config.get("bridges", []),
+                "locations": [
+                    {
+                        "key": loc.name, "label": loc.label, "x": loc.x, "y": loc.y,
+                        "color": loc.color, "desc": loc.desc,
+                    }
+                    for loc in registry.locations.values()
+                ],
+            },
+            "warehouse": [
+                {"item": r["item"], "label": world.label(r["item"]), "qty": r["qty"]}
+                for r in self._rows("SELECT item, qty FROM warehouse ORDER BY item")
+            ],
+            "agents": agents,
+            "relationships": relationships,
+            "animals": animals,
+            "plots": plots,
+            "resource_nodes": nodes,
+            "prices": prices,
+            "events": self._rows(
+                "SELECT tick,who,action,detail FROM event_log ORDER BY id DESC LIMIT 30"
+            ),
+            "trades": self._rows(
+                "SELECT tick,side,item,qty,price,gold FROM trade_log ORDER BY id DESC LIMIT 30"
+            ),
+        }
