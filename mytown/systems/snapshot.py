@@ -14,6 +14,7 @@ class SnapshotSystem(System):
         world = self.world
         registry = world.registry
         db = world.db
+        mind = world.systems.get("mind")
 
         agents = self._rows(
             "SELECT id,name,profession,gender,spouse_id,parent_id,education,skill,"
@@ -46,6 +47,9 @@ class SnapshotSystem(System):
                 f"{family}技能{agent['skill']}，教育{agent['education']}，"
                 f"心情{round(agent['mood'])}。当前{agent['task']}。"
             )
+            agent["mind"] = mind.mind_for(agent["id"]) if mind else {
+                "soul": "rule", "decision": None, "actions": [],
+            }
 
         relationships = []
         for agent in agents:
@@ -94,6 +98,8 @@ class SnapshotSystem(System):
             "gold": round(world.gold(), 2),
             "running": running,
             "world_name": registry.rules["name"],
+            "souls": world.soul_names(),
+            "ollama_model": registry.mind.get("ollama", {}).get("model"),
             "map": {
                 "width": int(registry.map_config["width"]),
                 "height": int(registry.map_config["height"]),

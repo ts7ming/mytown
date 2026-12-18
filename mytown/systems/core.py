@@ -21,7 +21,7 @@ class StaticDataSystem(System):
     """把 Registry 中的定义同步到 SQLite，并负责动态状态重置。"""
 
     DYNAMIC_TABLES = (
-        "event_log", "trade_log", "plots", "resource_nodes",
+        "event_log", "trade_log", "agent_thoughts", "plots", "resource_nodes",
         "agents", "animals", "warehouse", "world_state", "market_prices",
         "recipe_inputs", "recipes", "element_recipe_inputs",
         "element_recipe_elements", "element_recipes", "items", "elements",

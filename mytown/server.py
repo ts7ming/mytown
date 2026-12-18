@@ -52,6 +52,18 @@ class WorldApp:
             state = self.world.snapshot(self.running)
         return state
 
+    def mind(self, agent_id: int) -> Dict[str, Any]:
+        with self.lock:
+            return self.world.mind.mind_for(agent_id)
+
+    def set_soul(self, agent_id: int, name: str) -> str:
+        with self.lock:
+            return self.world.set_soul(agent_id, name)
+
+    def set_model(self, model: str) -> int:
+        with self.lock:
+            return self.world.mind.set_model(model)
+
     def close(self) -> None:
         self.set_running(False)
         self.world.db.close()
@@ -87,6 +99,14 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0].lstrip("/") or "index.html"
         if path == "api/state":
             self._json(self.app.snapshot())
+        elif path == "api/souls":
+            self._json({"souls": self.app.world.soul_names()})
+        elif path.startswith("api/mind/"):
+            try:
+                agent_id = int(path.rsplit("/", 1)[1])
+                self._json(self.app.mind(agent_id))
+            except (ValueError, KeyError):
+                self._json({"error": "invalid agent"}, 400)
         elif path == "favicon.ico":
             self._send(204, b"", "text/plain")
         else:
@@ -100,6 +120,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/resume":
             self.app.set_running(True)
             self._json({"running": True})
+        elif path == "/api/soul":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                agent_id = int(payload["agent_id"])
+                name = str(payload["soul"])
+                soul = self.app.set_soul(agent_id, name)
+                self._json({"agent_id": agent_id, "soul": soul})
+            except (KeyError, TypeError, ValueError):
+                self._json({"error": "agent_id and soul are required"}, 400)
+        elif path == "/api/model":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                model = str(payload["model"])
+                updated = self.app.set_model(model)
+                self._json({"model": model, "updated": updated})
+            except (KeyError, TypeError, ValueError):
+                self._json({"error": "model is required"}, 400)
         else:
             self._json({"error": "not found"}, 404)
 

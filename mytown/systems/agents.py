@@ -1,9 +1,8 @@
-"""居民系统：轮休调度、移动、进食、职业/休闲行为、饥饿与衰老死亡。"""
+"""居民系统：轮休调度、灵魂决策、行动执行、饥饿与衰老死亡。"""
 from __future__ import annotations
 
 from collections import defaultdict
 
-from . import behaviors
 from .core import System
 
 
@@ -37,42 +36,26 @@ class AgentSystem(System):
         registry = world.registry
         rules = registry.rules
         hunger_rate = float(rules["hunger_per_tick"])
-        threshold = float(rules["eat_threshold"])
         death_at = float(rules["starvation_death_at"])
         max_age = int(registry.lifespan.get("agent_max_age", 0))
         hunger_mult = world.climate.hunger_multiplier()
         resting = self._resting_ids()
-        rest_handler = behaviors.get("rest")
-        hobby_handler = behaviors.get("hobby")
+        mind = world.mind
 
         for row in world.db.query("SELECT * FROM agents WHERE alive = 1 ORDER BY id"):
             arrived = world.advance_travel("agents", row)
             agent = world.db.one("SELECT * FROM agents WHERE id=?", (row["id"],))
             hunger = float(agent["hunger"]) + hunger_rate * hunger_mult
             food = world.available_food(agent["preference"])
+            context = {
+                "hunger": hunger,
+                "food": food,
+                "arrived": arrived,
+                "resting": agent["id"] in resting,
+            }
 
-            if hunger >= threshold and food:
-                world.take(food, 1)
-                hunger = max(0.0, hunger - world.food_nutrition(food))
-                task = "进食"
-                world.log(agent["name"], task, f"{world.label(food)} -1（偏好）")
-            elif not arrived:
-                task = "移动中"
-            elif agent["id"] in resting:
-                if rest_handler:
-                    task = rest_handler(world, agent)
-                elif hobby_handler:
-                    task = hobby_handler(world, agent)
-                else:
-                    task = "休息"
-            else:
-                definition = registry.professions.get(agent["profession"])
-                handler = behaviors.get(definition.behavior) if definition else None
-                task = handler(world, agent) if handler else "无职业"
-                decay = float(rules.get("mood_decay_per_work", 1))
-                world.db.execute(
-                    "UPDATE agents SET mood = MAX(0, mood - ?) WHERE id=?", (decay, agent["id"])
-                )
+            decision = mind.decide(agent, context)
+            task, hunger = mind.execute(agent, decision, context)
 
             alive = 1
             if hunger >= death_at:

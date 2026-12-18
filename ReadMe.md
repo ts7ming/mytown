@@ -29,7 +29,7 @@ python run.py --cli --ticks 300 --quiet
 
 所有世界规则都在 `config/` 中：
 
-- `world.json`：地图尺寸、场所坐标、河流与桥梁、气候、市场、人口与休息规则
+- `world.json`：地图尺寸、场所坐标、河流与桥梁、气候、市场、人口、休息与 Ollama 灵魂规则
 - `items.json`：元素、物品、工具配方与元素配方
 - `professions.json`：职业、性格、爱好、偏好与姓名池
 - `creatures.json`：动物定义与初始动物
@@ -39,10 +39,12 @@ python run.py --cli --ticks 300 --quiet
 ## 目录结构
 
 - `mytown/`：后端包
+  - `cognition.py`：人物认知契约：操作、感知、决策与灵魂注册接口
+  - `souls/`：灵魂实现，内置规则灵魂 `rule` 与本地 Ollama 灵魂 `ollama`
   - `registry.py`：配置注册表与类型化定义
   - `db.py`：SQLite 持久化与迁移
   - `world.py`：世界门面与调度
-  - `systems/`：气候、经济、居民、动物、人口、快照与行为系统
+  - `systems/`：气候、经济、心智、居民、动物、人口、快照与行为系统
 - `web/`：前端
   - `index.html`：页面骨架
   - `css/style.css`：浅色主题与像素缩放样式
@@ -52,9 +54,55 @@ python run.py --cli --ticks 300 --quiet
 
 ## Web API
 
-- `GET /api/state`：获取当前世界快照
+- `GET /api/state`：获取当前世界快照（含每个居民的灵魂与最近决策）
+- `GET /api/souls`：获取已注册的灵魂名称
+- `GET /api/mind/{agent_id}`：查看某个居民的最近决策与可执行操作
 - `POST /api/pause`：暂停世界推进
 - `POST /api/resume`：恢复世界推进
+- `POST /api/soul`：切换某个居民的灵魂，JSON 体为 `{"agent_id": 1, "soul": "rule"}`
+- `POST /api/model`：切换 Ollama 模型，JSON 体为 `{"model": "deepseek-r1:1.5b"}`
+
+## 接入本地 Ollama
+
+已内置 `ollama` 灵魂，默认测试模型为 `deepseek-r1:1.5b`。配置位于 `config/world.json`：
+
+```json
+"mind": {
+  "default_soul": "rule",
+  "agent_souls": { "1": "ollama" },
+  "memory_size": 20,
+  "thought_limit": 10,
+  "nearby_radius": 8,
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
+    "model": "deepseek-r1:1.5b",
+    "timeout": 120,
+    "temperature": 0,
+    "num_predict": 1024,
+    "json_mode": false,
+    "cooldown_ticks": 30,
+    "fallback_soul": "rule"
+  }
+}
+```
+
+`deepseek-r1:1.5b` 是推理模型，会先在内部生成思考内容，因此需要保留足够的 `num_predict`，并设置 `json_mode: false`，否则最终 `content` 可能为空。换用非推理模型后可以把 `json_mode` 改为 `true` 并降低 `num_predict`。
+
+- `default_soul` 控制大多数居民使用的灵魂。
+- `agent_souls` 可为指定居民覆盖默认灵魂；当前示例让 1 号居民先用 Ollama 测试。
+- 也可通过 `POST /api/soul` 即时切换任意居民。
+- 模型调用失败或返回无效操作时，会自动回退到规则灵魂，并记录 `fallback` 原因。
+- 后续换用更强模型，只需修改 `ollama.model` 或调用 `POST /api/model`，无需改代码。
+- 每次决策的 `reason` 与模型 `thinking` 会写入 SQLite 的 `agent_thoughts` 表，`thought_limit` 控制 API 返回条数。
+- 首页右侧“思考”页签可查看最近行动依据与模型思考过程。
+
+`Perception` 会提供给模型：自身状态、环境、位置、周边场所、附近人物、亲属关系、可执行操作与近期记忆。模型只需返回 JSON：
+
+```json
+{"action": "work", "target": "field", "reason": "田里有活要做", "confidence": 0.8}
+```
+
+若要新增其他模型后端，实现 `Soul.decide(perception)` 并用 `register_soul()` 注册即可。
 
 ## 已实现内容
 
@@ -63,6 +111,8 @@ python run.py --cli --ticks 300 --quiet
 - 心情、轮休、居民区休息与爱好恢复
 - 娱乐场所、设备消耗与情绪反馈
 - 季节、天气、资源再生与市场价格波动
+- 人物感知、可执行操作、近期记忆与可插拔灵魂接口
 - 2x2 格场所地块、横穿小镇的河流与 5 座桥梁
+- 本地 Ollama 灵魂，默认 `deepseek-r1:1.5b`，可运行时换模型
 - 像素风 Canvas 动画、场所招牌、人物/场所悬停简介
 - 右侧事件、人物与关系面板，以及可切换的后台数据视图

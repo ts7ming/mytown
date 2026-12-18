@@ -96,6 +96,19 @@ CREATE TABLE IF NOT EXISTS event_log (
     tick INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS agent_thoughts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tick INTEGER NOT NULL,
+    agent_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    thinking TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 0,
+    model TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agent_thoughts_agent_tick
+    ON agent_thoughts(agent_id, tick DESC);
 """
 
 AGENT_EXTRA_COLUMNS = (

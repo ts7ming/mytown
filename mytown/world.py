@@ -4,10 +4,11 @@ from __future__ import annotations
 import random
 from typing import Any, Dict, List, Optional
 
+from .cognition import soul_names
 from .registry import Registry
 from .db import Database
 from .systems import (
-    AgentSystem, AnimalSystem, ClimateSystem, EconomySystem,
+    AgentSystem, AnimalSystem, ClimateSystem, EconomySystem, MindSystem,
     PopulationSystem, SnapshotSystem, StaticDataSystem,
 )
 
@@ -25,6 +26,8 @@ class World:
         static = StaticDataSystem(self)
         if reset:
             static.reset()
+            if "mind" in self.systems:
+                self.systems["mind"].reset()
         static.setup()
         self._register_systems()
         for name in ("economy",):
@@ -41,6 +44,7 @@ class World:
         self.systems = {
             "climate": ClimateSystem(self),
             "economy": EconomySystem(self),
+            "mind": MindSystem(self),
             "agents": AgentSystem(self),
             "animals": AnimalSystem(self),
             "population": PopulationSystem(self),
@@ -268,6 +272,19 @@ class World:
     @property
     def climate(self) -> ClimateSystem:
         return self.systems["climate"]
+
+    @property
+    def mind(self) -> MindSystem:
+        return self.systems["mind"]
+
+    def set_soul(self, agent_id: int, name: str) -> str:
+        return self.mind.set_soul(agent_id, name)
+
+    def soul_names(self) -> List[str]:
+        return soul_names()
+
+    def set_model(self, model: str) -> int:
+        return self.mind.set_model(model)
 
     def step(self) -> None:
         if not self.initialized:

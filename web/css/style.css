@@ -81,6 +81,16 @@ canvas {
 }
 .relation-badge.marriage { background: #ffeef0; color: #cf222e; }
 .relation-badge.parent { background: #ddf4ff; color: #0969da; }
+.thought-card {
+  border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px;
+  margin-bottom: 7px; font-size: 12px; background: #fbfcfd;
+}
+.thought-head { font-weight: 700; }
+.thought-reason { color: var(--accent); margin-top: 3px; }
+.thought-thinking {
+  color: var(--muted); font-size: 11px; line-height: 1.5;
+  max-height: 96px; overflow: auto; white-space: pre-wrap; margin-top: 4px;
+}
 section h2 { font-size: 13px; margin: 0 0 12px; color: var(--accent); letter-spacing: 1px; }
 
 .dashboard { display: grid; gap: 16px; }

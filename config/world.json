@@ -19,6 +19,23 @@
     "rest_rotation_ticks": 30,
     "rest_location": "residence"
   },
+  "mind": {
+    "default_soul": "rule",
+    "agent_souls": { "1": "ollama" },
+    "memory_size": 20,
+    "thought_limit": 10,
+    "nearby_radius": 8,
+    "ollama": {
+      "base_url": "http://127.0.0.1:11434",
+      "model": "deepseek-r1:1.5b",
+      "timeout": 120,
+      "temperature": 0,
+      "num_predict": 1024,
+      "json_mode": false,
+      "cooldown_ticks": 30,
+      "fallback_soul": "rule"
+    }
+  },
   "map": {
     "width": 30,
     "height": 18,

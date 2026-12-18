@@ -18,6 +18,45 @@ function renderRelations(s) {
     </div>`).join('') || '<li class="tag">暂无关系</li>';
 }
 
+function renderThoughts(s) {
+  const rows = [];
+  s.agents.forEach(a => {
+    (a.mind?.thoughts || []).forEach(t => rows.push({ ...t, name: a.name, color: a.color }));
+  });
+  rows.sort((a, b) => b.id - a.id);
+  const box = $('thoughts-list');
+  box.replaceChildren();
+  if (!rows.length) {
+    box.innerHTML = '<div class="tag">暂无思考记录</div>';
+    return;
+  }
+  rows.slice(0, 30).forEach(t => {
+    const card = document.createElement('div');
+    card.className = 'thought-card';
+    const head = document.createElement('div');
+    head.className = 'thought-head';
+    const name = document.createElement('span');
+    name.className = 'font-person';
+    name.style.color = t.color;
+    name.textContent = t.name;
+    const meta = document.createElement('span');
+    meta.className = 'tag';
+    meta.textContent = ` #${t.tick} · ${t.action}${t.target ? ' → ' + t.target : ''}`;
+    head.append(name, meta);
+    const reason = document.createElement('div');
+    reason.className = 'thought-reason';
+    reason.textContent = t.reason || '无说明';
+    const thinking = document.createElement('div');
+    thinking.className = 'thought-thinking';
+    thinking.textContent = t.thinking || '';
+    const model = document.createElement('div');
+    model.className = 'tag';
+    model.textContent = `${t.model ? '模型 ' + t.model + ' · ' : ''}置信 ${Number(t.confidence).toFixed(2)}`;
+    card.append(head, reason, thinking, model);
+    box.appendChild(card);
+  });
+}
+
 function renderDashboard(s) {
   $('warehouse').innerHTML = s.warehouse.map(r =>
     `<div class="chip"><span class="font-item">${r.label}</span> <b>${r.qty}</b></div>`).join('');

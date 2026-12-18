@@ -89,6 +89,7 @@ class Registry:
                  professions: Dict[str, Any], creatures: Dict[str, Any]):
         self.world = world
         self.rules = world["world"]
+        self.mind = world.get("mind", {})
         self.map_config = world["map"]
         self.market = world["market"]
         self.climate = world["climate"]

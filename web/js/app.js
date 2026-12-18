@@ -18,6 +18,7 @@ function render(s) {
   $('side-events').innerHTML = eventItems(s.events.slice(0, 16)) || '<li class="tag">暂无事件</li>';
   renderPeople(s);
   renderRelations(s);
+  renderThoughts(s);
   mapView.setState(s);
   renderDashboard(s);
 }
