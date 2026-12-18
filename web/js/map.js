@@ -8,10 +8,35 @@ class MapView {
     this.placed = [];
     this.labels = [];
     this.frame = 0;
+    this.camera = { x: 24, y: 9, zoom: 1 };
+    this.routes = new Map();
+    this.dragging = null;
+    this.suppressClick = false;
+    this.focusCard = $('focus-card') || this.createFocusCard();
     this.tooltip = $('tooltip') || this.createTooltip();
     canvas.addEventListener('mousemove', e => this.onMove(e));
     canvas.addEventListener('mouseleave', () => { this.tooltip.hidden = true; });
+    canvas.addEventListener('pointerdown', e => this.onPointerDown(e));
+    window.addEventListener('pointermove', e => this.onPointerMove(e));
+    window.addEventListener('pointerup', e => this.onPointerUp(e));
+    canvas.addEventListener('click', e => this.onClick(e));
+    canvas.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     requestAnimationFrame(() => this.draw());
+  }
+
+  createFocusCard() {
+    const el = document.createElement('div');
+    el.id = 'focus-card';
+    el.className = 'focus-card';
+    el.hidden = true;
+    const close = document.createElement('button');
+    close.className = 'focus-close';
+    close.type = 'button';
+    close.textContent = '×';
+    close.onclick = () => { el.hidden = true; };
+    el.appendChild(close);
+    document.querySelector('.canvas-wrap')?.appendChild(el);
+    return el;
   }
 
   createTooltip() {
@@ -25,89 +50,267 @@ class MapView {
 
   setState(state) {
     this.state = state;
+    this.clampCamera();
+    this.syncRoutes();
+  }
+
+  tilePx() {
+    return Math.max(8, Math.round(32 * this.camera.zoom));
   }
 
   geometry() {
-    const { width, height } = this.state.map;
-    const cs = Math.max(1, Math.floor(Math.min(this.canvas.width / width, this.canvas.height / height)));
-    const ox = Math.floor((this.canvas.width - cs * width) / 2);
-    const oy = Math.floor((this.canvas.height - cs * height) / 2);
+    const cs = this.tilePx();
+    const ox = Math.round(this.canvas.width / 2 - this.camera.x * cs);
+    const oy = Math.round(this.canvas.height / 2 - this.camera.y * cs);
     return { cs, ox, oy, X: x => ox + x * cs + cs / 2, Y: y => oy + y * cs + cs / 2 };
   }
 
-  onMove(event) {
+  clampCamera() {
     if (!this.state) return;
+    const { width, height } = this.state.map;
+    const cs = this.tilePx();
+    const halfW = this.canvas.width / (2 * cs);
+    const halfH = this.canvas.height / (2 * cs);
+    this.camera.x = halfW * 2 >= width
+      ? width / 2 : Math.max(halfW, Math.min(width - halfW, this.camera.x));
+    this.camera.y = halfH * 2 >= height
+      ? height / 2 : Math.max(halfH, Math.min(height - halfH, this.camera.y));
+  }
+
+  focusOn(x, y) {
+    this.camera.x = Number(x);
+    this.camera.y = Number(y);
+    this.clampCamera();
+  }
+
+  screenToWorld(mx, my, geom) {
+    return {
+      x: (mx - geom.ox - geom.cs / 2) / geom.cs,
+      y: (my - geom.oy - geom.cs / 2) / geom.cs,
+    };
+  }
+
+  zoomBy(factor, mx = this.canvas.width / 2, my = this.canvas.height / 2) {
+    if (!this.state) return;
+    const before = this.screenToWorld(mx, my, this.geometry());
+    this.camera.zoom = Math.max(0.5, Math.min(2.2, this.camera.zoom * factor));
+    const after = this.screenToWorld(mx, my, this.geometry());
+    this.camera.x += before.x - after.x;
+    this.camera.y += before.y - after.y;
+    this.clampCamera();
+  }
+
+  pick(event) {
+    if (!this.state) return null;
     const rect = this.canvas.getBoundingClientRect();
     const mx = (event.clientX - rect.left) * this.canvas.width / rect.width;
     const my = (event.clientY - rect.top) * this.canvas.height / rect.height;
     const { cs, X, Y } = this.geometry();
     const hit = (x, y, rx, ry) => Math.abs(mx - x) <= rx && Math.abs(my - y) <= ry;
 
-    let content = null;
     for (const a of [...this.state.agents].reverse()) {
       if (!a.alive) continue;
       const d = this.display['a' + a.id] || a;
       if (hit(X(d.x), Y(d.y), cs * 0.4, cs * 0.5)) {
-        content = {
-          title: a.name, titleClass: 'font-person',
-          desc: a.bio, tag: `${a.profession_label} · ${a.task}`,
+        return {
+          x: d.x, y: d.y,
+          content: {
+            title: a.name, titleClass: 'font-person',
+            desc: a.bio, tag: `${a.profession_label} · ${a.task}`,
+          },
         };
-        break;
       }
     }
-    if (!content) {
-      for (const a of [...this.state.animals].reverse()) {
-        if (!a.alive) continue;
-        const d = this.display['n' + a.id] || a;
-        if (hit(X(d.x), Y(d.y), cs * 0.28, cs * 0.34)) {
-          content = {
+    for (const a of [...this.state.animals].reverse()) {
+      if (!a.alive) continue;
+      const d = this.display['n' + a.id] || a;
+      if (hit(X(d.x), Y(d.y), cs * 0.28, cs * 0.34)) {
+        return {
+          x: d.x, y: d.y,
+          content: {
             title: a.kind, titleClass: 'font-person',
-            desc: `${a.age} 岁，${a.alive ? '存活' : '死亡'}，饥饿 ${Math.round(a.hunger)}。`,
-            tag: '牧场动物',
-          };
-          break;
-        }
+            desc: `${a.age} 岁，饥饿 ${Math.round(a.hunger)}。`, tag: '牧场动物',
+          },
+        };
       }
     }
-    if (!content) {
-      let nearest = null;
-      let nearestDist = Infinity;
-      for (const loc of this.state.map.locations) {
-        const dx = Math.abs(mx - (X(loc.x) + cs / 2)) / cs;
-        const dy = Math.abs(my - (Y(loc.y) + cs / 2)) / cs;
-        const dist = Math.max(dx, dy);
-        if (dist <= 1 && dist < nearestDist) {
-          nearest = loc;
-          nearestDist = dist;
-        }
+    let nearest = null;
+    let nearestDist = Infinity;
+    for (const loc of this.state.map.locations) {
+      const dx = Math.abs(mx - X(loc.x + 0.5)) / cs;
+      const dy = Math.abs(my - Y(loc.y + 0.5)) / cs;
+      const dist = Math.max(dx, dy);
+      if (dist <= 1 && dist < nearestDist) {
+        nearest = loc;
+        nearestDist = dist;
       }
-      if (nearest) {
-        content = {
+    }
+    if (nearest) {
+      return {
+        x: nearest.x + 0.5, y: nearest.y + 0.5,
+        content: {
           title: nearest.label, titleClass: 'font-place',
           desc: nearest.desc || '暂无介绍。', tag: '场所',
-        };
-      }
+        },
+      };
     }
+    return null;
+  }
 
-    if (!content) {
+  onMove(event) {
+    const picked = this.pick(event);
+    if (!picked) {
       this.tooltip.hidden = true;
       return;
     }
+    const { content } = picked;
     const title = document.createElement('div');
-    title.className = 'title ' + content.titleClass;
+    title.className = 'title ' + (content.titleClass || '');
     title.textContent = content.title;
     const desc = document.createElement('div');
     desc.className = 'desc';
-    desc.textContent = content.desc;
+    desc.textContent = content.desc || '';
     const tag = document.createElement('div');
     tag.className = 'tag';
-    tag.textContent = content.tag;
+    tag.textContent = content.tag || '';
     this.tooltip.replaceChildren(title, desc, tag);
     this.tooltip.hidden = false;
     const left = Math.max(8, Math.min(event.clientX + 14, window.innerWidth - 300));
     const top = Math.max(8, Math.min(event.clientY + 14, window.innerHeight - 150));
     this.tooltip.style.left = left + 'px';
     this.tooltip.style.top = top + 'px';
+  }
+
+  onPointerDown(event) {
+    if (event.button !== 0) return;
+    this.dragging = {
+      x: event.clientX, y: event.clientY,
+      cameraX: this.camera.x, cameraY: this.camera.y, moved: false,
+    };
+    this.canvas.style.cursor = 'grabbing';
+  }
+
+  onPointerMove(event) {
+    if (!this.dragging) return;
+    const dxScreen = event.clientX - this.dragging.x;
+    const dyScreen = event.clientY - this.dragging.y;
+    if (Math.abs(dxScreen) + Math.abs(dyScreen) > 4) this.dragging.moved = true;
+    const rect = this.canvas.getBoundingClientRect();
+    const dx = dxScreen * this.canvas.width / rect.width / this.tilePx();
+    const dy = dyScreen * this.canvas.height / rect.height / this.tilePx();
+    this.camera.x = this.dragging.cameraX - dx;
+    this.camera.y = this.dragging.cameraY - dy;
+    this.clampCamera();
+    this.tooltip.hidden = true;
+  }
+
+  onPointerUp() {
+    if (!this.dragging) return;
+    this.suppressClick = this.dragging.moved;
+    this.dragging = null;
+    this.canvas.style.cursor = 'grab';
+    if (this.suppressClick) setTimeout(() => { this.suppressClick = false; }, 0);
+  }
+
+  onClick(event) {
+    if (this.suppressClick) return;
+    const picked = this.pick(event);
+    if (!picked) {
+      this.focusCard.hidden = true;
+      return;
+    }
+    this.focusOn(picked.x, picked.y);
+    this.showFocus(picked.content);
+  }
+
+  onWheel(event) {
+    if (!this.state) return;
+    event.preventDefault();
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = (event.clientX - rect.left) * this.canvas.width / rect.width;
+    const my = (event.clientY - rect.top) * this.canvas.height / rect.height;
+    this.zoomBy(event.deltaY < 0 ? 1.12 : 0.89, mx, my);
+  }
+
+  showFocus(content) {
+    const close = this.focusCard.querySelector('.focus-close');
+    this.focusCard.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'title ' + (content.titleClass || '');
+    title.textContent = content.title;
+    const desc = document.createElement('div');
+    desc.className = 'desc';
+    desc.textContent = content.desc || '';
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    tag.textContent = content.tag || '';
+    this.focusCard.append(title, desc, tag, close);
+    this.focusCard.hidden = false;
+  }
+
+  syncRoutes() {
+    const active = new Set();
+    const entities = [...(this.state.agents || []), ...(this.state.animals || [])];
+    for (const entity of entities) {
+      if (!entity.alive || !entity.travel_ticks || !entity.travel_path?.length) continue;
+      const key = (entity.kind ? 'n' : 'a') + entity.id;
+      active.add(key);
+      const path = entity.travel_path.map(p => [Number(p[0]), Number(p[1])]);
+      const target = `${entity.target_x},${entity.target_y}`;
+      const index = Math.max(0, Math.min(path.length - 1, Number(entity.travel_index) || 0));
+      const existing = this.routes.get(key);
+      if (existing?.target === target && existing.path[0]?.[0] === path[0][0]
+        && existing.path[0]?.[1] === path[0][1]) {
+        existing.index = index;
+        continue;
+      }
+      const route = { path, cursor: index, index, target };
+      this.routes.set(key, route);
+      const d = this.display[key];
+      if (!d) {
+        this.display[key] = { x: path[index][0], y: path[index][1] };
+        continue;
+      }
+      let nearest = -1;
+      let best = Infinity;
+      path.forEach((p, i) => {
+        const dist = Math.abs(d.x - p[0]) + Math.abs(d.y - p[1]);
+        if (dist < best) { best = dist; nearest = i; }
+      });
+      if (best <= 1.5) {
+        route.cursor = nearest;
+        d.x = path[nearest][0];
+        d.y = path[nearest][1];
+      } else {
+        route.cursor = index;
+        this.display[key] = { x: path[index][0], y: path[index][1] };
+      }
+    }
+    for (const key of [...this.routes.keys()]) {
+      if (!active.has(key)) this.routes.delete(key);
+    }
+  }
+
+  followRoute(key, entity) {
+    const route = this.routes.get(key);
+    if (!route || route.cursor + 1 >= route.path.length) {
+      return this.lerp(key, entity.x, entity.y);
+    }
+    const d = this.display[key] || { x: route.path[0][0], y: route.path[0][1] };
+    const next = route.path[route.cursor + 1];
+    const dx = next[0] - d.x;
+    const dy = next[1] - d.y;
+    const step = 0.35;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) <= step) {
+      d.x = next[0];
+      d.y = next[1];
+      route.cursor += 1;
+    } else {
+      d.x += Math.sign(dx) * step;
+      d.y += Math.sign(dy) * step;
+    }
+    this.display[key] = d;
+    return d;
   }
 
   lerp(key, x, y) {
@@ -135,11 +338,22 @@ class MapView {
     return palettes[season] || palettes['春'];
   }
 
-  drawGround(ctx, geom, pal, season) {
+  visibleBounds(geom) {
     const { cs, ox, oy } = geom;
     const { width, height } = this.state.map;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
+    return {
+      x0: Math.max(0, Math.floor(-ox / cs) - 1),
+      y0: Math.max(0, Math.floor(-oy / cs) - 1),
+      x1: Math.min(width - 1, Math.ceil((this.canvas.width - ox) / cs) + 1),
+      y1: Math.min(height - 1, Math.ceil((this.canvas.height - oy) / cs) + 1),
+    };
+  }
+
+  drawGround(ctx, geom, pal, season) {
+    const { cs, ox, oy } = geom;
+    const bounds = this.visibleBounds(geom);
+    for (let y = bounds.y0; y <= bounds.y1; y++) {
+      for (let x = bounds.x0; x <= bounds.x1; x++) {
         const px = ox + x * cs;
         const py = oy + y * cs;
         const r = this.hash(x, y, 3);
@@ -160,22 +374,12 @@ class MapView {
 
   drawRoads(ctx, geom, pal) {
     const { cs, ox, oy } = geom;
-    const roads = new Set();
-    const addH = (y, x1, x2) => { for (let x = x1; x <= x2; x++) roads.add(x + ',' + y); };
-    const addV = (x, y1, y2) => { for (let y = y1; y <= y2; y++) roads.add(x + ',' + y); };
-    addH(9, 2, 28);
-    addH(4, 3, 27);
-    addH(15, 3, 28);
-    addH(12, 3, 19);
-    addV(15, 2, 16);
-    addV(24, 3, 16);
-    addV(4, 4, 16);
-    addV(10, 4, 10);
-    addV(28, 9, 16);
-    addV(18, 4, 14);
+    const bounds = this.visibleBounds(geom);
+    const roads = new Set((this.state.map.roads || []).map(r => r.x + ',' + r.y));
 
     for (const key of roads) {
       const [x, y] = key.split(',').map(Number);
+      if (x < bounds.x0 || x > bounds.x1 || y < bounds.y0 || y > bounds.y1) continue;
       const px = ox + x * cs;
       const py = oy + y * cs;
       ctx.fillStyle = pal.edge;
@@ -489,9 +693,16 @@ class MapView {
     const line = (e, key) => {
       if (!e.travel_ticks) return;
       const d = this.display[key] || e;
+      const route = this.routes.get(key);
       ctx.beginPath();
       ctx.moveTo(Math.round(X(d.x)), Math.round(Y(d.y)));
-      ctx.lineTo(Math.round(X(e.target_x)), Math.round(Y(e.target_y)));
+      if (route) {
+        for (let i = route.cursor + 1; i < route.path.length; i++) {
+          ctx.lineTo(Math.round(X(route.path[i][0])), Math.round(Y(route.path[i][1])));
+        }
+      } else {
+        ctx.lineTo(Math.round(X(e.target_x)), Math.round(Y(e.target_y)));
+      }
       ctx.stroke();
     };
     this.state.agents.forEach(a => { if (a.alive) line(a, 'a' + a.id); });
@@ -623,12 +834,12 @@ class MapView {
 
     state.animals.forEach(animal => {
       if (!animal.alive) return;
-      const d = this.lerp('n' + animal.id, animal.x, animal.y);
+      const d = this.followRoute('n' + animal.id, animal);
       this.drawAnimal(ctx, animal, d, geom);
     });
     state.agents.forEach(agent => {
       if (!agent.alive) return;
-      const d = this.lerp('a' + agent.id, agent.x, agent.y);
+      const d = this.followRoute('a' + agent.id, agent);
       this.drawPerson(ctx, agent, d, geom);
     });
     this.drawWeather(ctx);
@@ -650,7 +861,7 @@ class MapView {
     });
     state.map.locations.forEach(loc => {
       const sign = SIGN_STYLES[loc.key] || loc.color || '#57606a';
-      this.queueLabel(loc.label, X(loc.x) + cs / 2, Y(loc.y) - cs * 0.6, '#fff8dc', placeFont, 2, {
+      this.queueLabel(loc.label, X(loc.x + 0.5), Y(loc.y) - cs * 0.6, '#fff8dc', placeFont, 2, {
         background: sign,
         border: '#2b2b2b',
         height: Math.round(cs * 0.58),

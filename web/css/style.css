@@ -40,10 +40,34 @@ main { padding: 18px 22px 40px; }
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   padding: 12px; display: block; width: 100%; max-width: 1200px;
 }
+.map-toolbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 10px; color: var(--muted); font-size: 12px;
+}
+.map-toolbar button { padding: 4px 10px; font-size: 12px; }
+.map-toolbar select {
+  border: 1px solid var(--border); border-radius: 5px; padding: 4px 8px;
+  background: #fff; color: var(--text); font-size: 12px;
+}
+.map-hint { margin-left: auto; }
+.canvas-wrap { position: relative; }
 canvas {
-  display: block; margin: 0 auto; height: auto;
+  display: block; margin: 0 auto; height: auto; cursor: grab;
   width: min(100%, 1200px, calc(166.667vh - 316px));
   border: 1px solid var(--border); image-rendering: pixelated; image-rendering: crisp-edges;
+}
+.focus-card {
+  position: absolute; left: 24px; bottom: 24px; width: 260px;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(31, 35, 40, 0.18);
+  padding: 10px 12px; font-size: 12px; z-index: 5;
+}
+.focus-card .title { font-size: 13px; font-weight: 700; margin-bottom: 4px; padding-right: 18px; }
+.focus-card .desc { color: var(--muted); line-height: 1.6; }
+.focus-card .tag { display: inline-block; margin-top: 5px; font-size: 11px; color: var(--accent); }
+.focus-close {
+  position: absolute; right: 6px; top: 6px; padding: 0 6px;
+  background: transparent; color: var(--muted); border: 0; font-size: 16px;
 }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
@@ -65,8 +89,9 @@ canvas {
 .tab-content li .who { color: var(--accent); font-weight: 600; margin-right: 4px; }
 .person-card {
   border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px;
-  margin-bottom: 7px; font-size: 12px; background: #fbfcfd;
+  margin-bottom: 7px; font-size: 12px; background: #fbfcfd; cursor: pointer;
 }
+.person-card:hover { border-color: var(--accent); }
 .person-card .name { font-weight: 700; color: var(--text); }
 .person-card .meta { color: var(--muted); margin-left: 6px; }
 .person-card .line { margin-top: 3px; color: var(--muted); }

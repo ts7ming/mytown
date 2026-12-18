@@ -56,7 +56,9 @@ CREATE TABLE IF NOT EXISTS agents (
     y REAL NOT NULL DEFAULT 6,
     target_x REAL,
     target_y REAL,
-    travel_ticks INTEGER NOT NULL DEFAULT 0
+    travel_ticks INTEGER NOT NULL DEFAULT 0,
+    travel_path TEXT NOT NULL DEFAULT '[]',
+    travel_index INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS animals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,7 +70,9 @@ CREATE TABLE IF NOT EXISTS animals (
     y REAL NOT NULL DEFAULT 9,
     target_x REAL,
     target_y REAL,
-    travel_ticks INTEGER NOT NULL DEFAULT 0
+    travel_ticks INTEGER NOT NULL DEFAULT 0,
+    travel_path TEXT NOT NULL DEFAULT '[]',
+    travel_index INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS plots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +132,8 @@ SPATIAL_COLUMNS = (
     ("target_x", "REAL"),
     ("target_y", "REAL"),
     ("travel_ticks", "INTEGER NOT NULL DEFAULT 0"),
+    ("travel_path", "TEXT NOT NULL DEFAULT '[]'"),
+    ("travel_index", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 

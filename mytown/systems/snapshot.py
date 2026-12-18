@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .core import System
+from ..navigation import decode_path
 
 
 class SnapshotSystem(System):
@@ -18,10 +19,11 @@ class SnapshotSystem(System):
 
         agents = self._rows(
             "SELECT id,name,profession,gender,spouse_id,parent_id,education,skill,"
-            "personality,hobby,preference,mood,hunger,task,alive,age,x,y,target_x,target_y,travel_ticks "
-            "FROM agents ORDER BY id"
+            "personality,hobby,preference,mood,hunger,task,alive,age,x,y,target_x,target_y,"
+            "travel_ticks,travel_path,travel_index FROM agents ORDER BY id"
         )
         for agent in agents:
+            agent["travel_path"] = decode_path(agent["travel_path"])
             definition = registry.professions.get(agent["profession"])
             agent["profession_label"] = definition.label if definition else agent["profession"]
             agent["color"] = definition.color if definition else "#656d76"
@@ -67,9 +69,11 @@ class SnapshotSystem(System):
                 })
 
         animals = self._rows(
-            "SELECT id,kind,hunger,alive,age,x,y,target_x,target_y,travel_ticks FROM animals ORDER BY id"
+            "SELECT id,kind,hunger,alive,age,x,y,target_x,target_y,travel_ticks,travel_path,"
+            "travel_index FROM animals ORDER BY id"
         )
         for animal in animals:
+            animal["travel_path"] = decode_path(animal["travel_path"])
             definition = registry.animals.get(animal["kind"])
             animal["color"] = definition.color if definition else "#57606a"
 
@@ -105,6 +109,9 @@ class SnapshotSystem(System):
                 "height": int(registry.map_config["height"]),
                 "river": registry.map_config.get("river", []),
                 "bridges": registry.map_config.get("bridges", []),
+                "roads": [
+                    {"x": x, "y": y} for x, y in sorted(registry.navigation.roads)
+                ],
                 "locations": [
                     {
                         "key": loc.name, "label": loc.label, "x": loc.x, "y": loc.y,

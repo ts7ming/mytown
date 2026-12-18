@@ -1,6 +1,6 @@
 function renderPeople(s) {
   $('people-list').innerHTML = s.agents.map(a => `
-    <div class="person-card">
+    <div class="person-card" data-focus-x="${a.x}" data-focus-y="${a.y}" data-focus-name="${a.name}" data-focus-desc="${a.bio}" data-focus-tag="${a.profession_label} · ${a.task}">
       <span class="name font-person" style="color:${a.color}">${a.name}</span>
       <span class="meta">${a.profession_label} · ${a.gender} · ${a.age}岁</span>
       <div class="line">性格 ${a.personality} · 爱好 ${a.hobby_label} · 偏好 ${a.preference_label}</div>

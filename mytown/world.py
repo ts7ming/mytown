@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from .cognition import soul_names
 from .registry import Registry
 from .db import Database
+from .navigation import decode_path, encode_path
 from .systems import (
     AgentSystem, AnimalSystem, ClimateSystem, EconomySystem, MindSystem,
     PopulationSystem, SnapshotSystem, StaticDataSystem,
@@ -229,11 +230,22 @@ class World:
         return entity["x"] == loc["x"] and entity["y"] == loc["y"]
 
     def start_travel(self, table: str, entity: Any, loc: Dict[str, Any]) -> None:
-        steps = abs(entity["x"] - loc["x"]) + abs(entity["y"] - loc["y"])
-        distance = max(1, (steps + self._move_speed() - 1) // self._move_speed())
+        navigation = self.registry.navigation
+        route = navigation.route((entity["x"], entity["y"]), (loc["x"], loc["y"]))
+        if len(route) < 2:
+            self.db.execute(
+                f"UPDATE {table} SET target_x=?, target_y=?, travel_ticks=0, "
+                "travel_path='[]', travel_index=0 WHERE id=?",
+                (loc["x"], loc["y"], entity["id"]),
+            )
+            return
+        steps = len(route) - 1
+        speed = self._move_speed()
+        distance = max(1, (steps + speed - 1) // speed)
         self.db.execute(
-            f"UPDATE {table} SET target_x=?, target_y=?, travel_ticks=? WHERE id=?",
-            (loc["x"], loc["y"], distance, entity["id"]),
+            f"UPDATE {table} SET target_x=?, target_y=?, travel_ticks=?, travel_path=?, "
+            "travel_index=0 WHERE id=?",
+            (route[-1][0], route[-1][1], distance, encode_path(route), entity["id"]),
         )
 
     def ensure_at(self, table: str, entity: Any, loc: Dict[str, Any]) -> bool:
@@ -243,28 +255,39 @@ class World:
         return False
 
     def advance_travel(self, table: str, entity: Any) -> bool:
-        remaining = entity["travel_ticks"]
+        remaining = int(entity["travel_ticks"] or 0)
         if not remaining:
             return True
-        x, y = entity["x"], entity["y"]
+        navigation = self.registry.navigation
+        raw_path = entity["travel_path"] if "travel_path" in entity.keys() else ""
+        path = decode_path(raw_path)
+        index = int(entity["travel_index"] or 0) if "travel_index" in entity.keys() else 0
         tx, ty = entity["target_x"], entity["target_y"]
-        for _ in range(self._move_speed()):
-            if x == tx and y == ty:
-                break
-            if x < tx:
-                x += 1
-            elif x > tx:
-                x -= 1
-            elif y < ty:
-                y += 1
-            elif y > ty:
-                y -= 1
+        if tx is None or ty is None:
+            self.db.execute(
+                f"UPDATE {table} SET travel_ticks=0, travel_path='[]', travel_index=0 WHERE id=?",
+                (entity["id"],),
+            )
+            return True
+        if not path or index >= len(path) - 1 or (
+            index == 0 and (
+                abs(path[0][0] - entity["x"]) > 0.01
+                or abs(path[0][1] - entity["y"]) > 0.01
+            )
+        ):
+            path = navigation.route((entity["x"], entity["y"]), (tx, ty))
+            index = 0
+        if not path:
+            path = [(int(round(entity["x"])), int(round(entity["y"])))]
+        index = min(len(path) - 1, index + self._move_speed())
         remaining -= 1
-        if remaining <= 0:
-            x, y = tx, ty
+        if remaining <= 0 or index >= len(path) - 1:
+            index = len(path) - 1
+            remaining = 0
+        x, y = path[index]
         self.db.execute(
-            f"UPDATE {table} SET x=?, y=?, travel_ticks=? WHERE id=?",
-            (x, y, remaining, entity["id"]),
+            f"UPDATE {table} SET x=?, y=?, travel_ticks=?, travel_index=? WHERE id=?",
+            (x, y, remaining, index, entity["id"]),
         )
         return remaining <= 0
 

@@ -20,7 +20,21 @@ function render(s) {
   renderRelations(s);
   renderThoughts(s);
   mapView.setState(s);
+  renderFocusOptions(s);
   renderDashboard(s);
+}
+
+function renderFocusOptions(s) {
+  const select = $('focus-target');
+  const html = ['<option value="">选择场所</option>']
+    .concat(s.map.locations.map(loc => `<option value="${loc.key}">${loc.label}</option>`))
+    .join('');
+  if (select.dataset.signature !== html) {
+    const current = select.value;
+    select.innerHTML = html;
+    select.dataset.signature = html;
+    if (current && [...select.options].some(o => o.value === current)) select.value = current;
+  }
 }
 
 async function refresh() {
@@ -52,6 +66,31 @@ $('admin-toggle').onclick = () => {
   $('admin-view').hidden = !adminMode;
   $('admin-toggle').textContent = adminMode ? '返回' : '后台';
 };
+
+$('zoom-in').onclick = () => mapView.zoomBy(1.2);
+$('zoom-out').onclick = () => mapView.zoomBy(1 / 1.2);
+$('view-reset').onclick = () => {
+  mapView.camera.zoom = 1;
+  mapView.focusOn(mapView.state.map.width / 2, mapView.state.map.height / 2);
+};
+$('focus-target').onchange = event => {
+  const loc = mapView.state?.map.locations.find(l => l.key === event.target.value);
+  if (!loc) return;
+  mapView.focusOn(loc.x + 0.5, loc.y + 0.5);
+  mapView.showFocus({
+    title: loc.label, titleClass: 'font-place',
+    desc: loc.desc || '暂无介绍。', tag: '场所',
+  });
+};
+document.addEventListener('click', event => {
+  const card = event.target.closest('.person-card[data-focus-x]');
+  if (!card) return;
+  mapView.focusOn(Number(card.dataset.focusX), Number(card.dataset.focusY));
+  mapView.showFocus({
+    title: card.dataset.focusName, titleClass: 'font-person',
+    desc: card.dataset.focusDesc || '', tag: card.dataset.focusTag || '居民',
+  });
+});
 
 renderLegend();
 refresh();

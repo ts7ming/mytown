@@ -26,7 +26,17 @@
 <main>
   <div id="sim-view" class="sim-layout">
     <div class="sim-main">
-      <div class="canvas-wrap"><canvas id="world" width="960" height="576"></canvas></div>
+      <div class="canvas-wrap">
+        <div class="map-toolbar">
+          <button id="zoom-in" class="ghost" type="button">放大</button>
+          <button id="zoom-out" class="ghost" type="button">缩小</button>
+          <button id="view-reset" class="ghost" type="button">复位</button>
+          <label>聚焦 <select id="focus-target"><option value="">选择场所</option></select></label>
+          <span class="map-hint">拖拽移动 · 滚轮缩放 · 点击查看详情</span>
+        </div>
+        <canvas id="world" width="960" height="576"></canvas>
+        <div id="focus-card" class="focus-card" hidden></div>
+      </div>
       <div class="legend" id="legend"></div>
     </div>
     <aside class="side-panel">

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import load_config
+from .navigation import Navigation
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,8 @@ class Registry:
             self.locations[key] = LocationDef(
                 key, raw["label"], raw["x"], raw["y"], raw["color"], raw.get("desc", "")
             )
+        self.navigation = Navigation(self.map_config)
+        self.navigation.validate(self.map_config["locations"])
 
     @classmethod
     def load(cls, config_dir: str | Path) -> "Registry":
