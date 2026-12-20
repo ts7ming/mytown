@@ -5,8 +5,19 @@
     { "name": "craftsman", "label": "工匠",   "behavior": "craft",     "work_location": "workshop", "tool": "hammer", "color": "#8250df", "initial_count": 2, "required_workers": 1 },
     { "name": "gatherer",  "label": "采集者", "behavior": "gather",    "work_location": null,       "tool": null,    "color": "#1b7c83", "initial_count": 2, "required_workers": 1 },
     { "name": "merchant",  "label": "商人",   "behavior": "trade",     "work_location": "market",   "tool": null,    "color": "#bc4c00", "initial_count": 1, "required_workers": 1 },
-    { "name": "scholar",   "label": "学者",   "behavior": "teach",     "work_location": "school",   "tool": null,    "color": "#0969da", "initial_count": 1, "required_workers": 1 }
+    { "name": "scholar",   "label": "学者",   "behavior": "teach",     "work_location": "school",   "tool": null,    "color": "#0969da", "initial_count": 1, "required_workers": 1 },
+    { "name": "scientist","label": "科学家", "behavior": "research",  "work_location": "lab",      "tool": null,    "color": "#8250df", "initial_count": 1, "required_workers": 1 },
+    { "name": "mayor",     "label": "镇长",   "behavior": "govern",    "work_location": "home",     "tool": null,    "color": "#d29922", "initial_count": 0, "required_workers": 1 }
   ],
+  "dependencies": {
+    "farmer":    { "seed": "gatherer", "water": "gatherer", "hoe": "craftsman" },
+    "chef":      { "crop": "farmer", "firewood": "gatherer", "pot": "craftsman" },
+    "craftsman": { "ore": "gatherer", "wood": "gatherer", "hammer": "craftsman" },
+    "merchant":  { "food": "farmer", "ale": "chef", "tea": "farmer" },
+    "gatherer":  { "water": "gatherer", "seed": "gatherer", "firewood": "gatherer", "berry": "gatherer" },
+    "scholar":   { "chess_set": "craftsman", "instrument": "craftsman" },
+    "mayor":     { "food": "farmer", "firewood": "gatherer" }
+  },
   "personalities": ["开朗", "内向", "勤劳", "沉稳", "好奇", "温和", "急躁", "谨慎"],
   "hobbies": [
     { "name": "reading",   "label": "读书",   "location": "school",     "effect": "education", "color": "#0969da", "desc": "在学堂静心阅读，增长教育度。" },

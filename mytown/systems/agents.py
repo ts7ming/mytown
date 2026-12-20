@@ -1,36 +1,10 @@
-"""居民系统：轮休调度、灵魂决策、行动执行、饥饿与衰老死亡。"""
+"""居民系统：生存繁衍目标下的灵魂决策、行动执行、饥饿与衰老死亡。"""
 from __future__ import annotations
-
-from collections import defaultdict
 
 from .core import System
 
 
 class AgentSystem(System):
-    def _resting_ids(self) -> set[int]:
-        """按职业所需在岗人数安排轮休；心情过低者强制休息。"""
-        world = self.world
-        groups: dict[str, list[int]] = defaultdict(list)
-        forced = float(world.registry.rules.get("forced_rest_mood", 20))
-        resting: set[int] = set()
-        for row in world.db.query(
-            "SELECT id,profession,mood FROM agents WHERE alive = 1 ORDER BY id"
-        ):
-            groups[row["profession"]].append(row["id"])
-            if row["mood"] < forced:
-                resting.add(row["id"])
-        for profession, ids in groups.items():
-            definition = world.registry.professions.get(profession)
-            required = definition.required_workers if definition else len(ids)
-            rest_count = max(0, len(ids) - required)
-            if not rest_count:
-                continue
-            period = int(world.registry.rules.get("rest_rotation_ticks", 30))
-            offset = (world.tick() // period) % len(ids)
-            for index in range(rest_count):
-                resting.add(ids[(offset + index) % len(ids)])
-        return resting
-
     def update(self) -> None:
         world = self.world
         registry = world.registry
@@ -39,19 +13,37 @@ class AgentSystem(System):
         death_at = float(rules["starvation_death_at"])
         max_age = int(registry.lifespan.get("agent_max_age", 0))
         hunger_mult = world.climate.hunger_multiplier()
-        resting = self._resting_ids()
         mind = world.mind
 
         for row in world.db.query("SELECT * FROM agents WHERE alive = 1 ORDER BY id"):
             arrived = world.advance_travel("agents", row)
             agent = world.db.one("SELECT * FROM agents WHERE id=?", (row["id"],))
             hunger = float(agent["hunger"]) + hunger_rate * hunger_mult
-            food = world.available_food(agent["preference"])
+            food = world.agent_food(agent, agent["preference"])
+            own_food = next(
+                (item for item, qty in world.inventory(agent["id"]).items()
+                 if qty > 0 and world.category(item) == "food"), None
+            )
+            house_id = world.house_of(agent)
+            house_food = next(
+                (row["item"] for row in world.db.query(
+                    "SELECT item FROM household_storage WHERE house_id=? AND qty>0", (house_id,)
+                ) if world.category(row["item"]) == "food"), None
+            ) if house_id is not None else None
+            shared_food = next(
+                (row["item"] for row in world.db.query(
+                    "SELECT item FROM household_storage "
+                    "WHERE qty>0 AND house_id IS NOT ? ORDER BY qty DESC", (house_id,)
+                ) if world.category(row["item"]) == "food"), None
+            ) if house_id is not None else None
             context = {
                 "hunger": hunger,
                 "food": food,
+                "own_food": own_food,
+                "house_food": house_food,
+                "shared_food": shared_food,
                 "arrived": arrived,
-                "resting": agent["id"] in resting,
+                "task": agent["task"],
             }
 
             decision = mind.decide(agent, context)
@@ -61,9 +53,22 @@ class AgentSystem(System):
             if hunger >= death_at:
                 alive, task = 0, "饿死"
                 world.log(agent["name"], task, f"饥饿值 {hunger:.0f}")
+                world.remember(agent["id"], "death", "饥饿",
+                               f"因饥饿值达到 {hunger:.0f} 而死亡。", 10)
             elif max_age and agent["age"] >= max_age:
                 alive, task = 0, "衰老死亡"
                 world.log(agent["name"], task, f"寿命 {agent['age']}")
+                world.remember(agent["id"], "death", "衰老",
+                               f"寿命达到 {agent['age']}，自然死亡。", 10)
+
+            if not alive:
+                for item, qty in world.inventory(agent["id"]).items():
+                    world.inv_take(agent["id"], item, qty)
+                    if house_id is not None:
+                        world.household_add(house_id, item, qty)
+                    else:
+                        world.add(item, qty)
+                world.adjust_agent_gold(agent["id"], -world.agent_gold(agent["id"]))
 
             world.db.execute(
                 "UPDATE agents SET hunger=?, task=?, alive=?, age=? WHERE id=?",

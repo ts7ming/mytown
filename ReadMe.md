@@ -64,18 +64,20 @@ python run.py --cli --ticks 300 --quiet
 
 ## 接入本地 Ollama
 
-已内置 `ollama` 灵魂，默认测试模型为 `deepseek-r1:1.5b`。配置位于 `config/world.json`：
+已内置 `ollama` 灵魂，当前默认模型为 `qwen2.5:7b`。默认只有镇长使用 Ollama，其余居民使用 `rule`。配置位于 `config/world.json`：
 
 ```json
 "mind": {
   "default_soul": "rule",
-  "agent_souls": { "1": "ollama" },
+  "mayor_soul": "ollama",
+  "mayor_soul_enabled": true,
+  "agent_souls": {},
   "memory_size": 20,
   "thought_limit": 10,
   "nearby_radius": 8,
   "ollama": {
     "base_url": "http://127.0.0.1:11434",
-    "model": "deepseek-r1:1.5b",
+    "model": "qwen2.5:7b",
     "timeout": 120,
     "temperature": 0,
     "num_predict": 1024,
@@ -86,11 +88,12 @@ python run.py --cli --ticks 300 --quiet
 }
 ```
 
-`deepseek-r1:1.5b` 是推理模型，会先在内部生成思考内容，因此需要保留足够的 `num_predict`，并设置 `json_mode: false`，否则最终 `content` 可能为空。换用非推理模型后可以把 `json_mode` 改为 `true` 并降低 `num_predict`。
+推理模型会先生成 `thinking` 内容，因此需要保留足够的 `num_predict`。换用非推理模型后可以把 `json_mode` 改为 `true` 并降低 `num_predict`。
 
-- `default_soul` 控制大多数居民使用的灵魂。
-- `agent_souls` 可为指定居民覆盖默认灵魂；当前示例让 1 号居民先用 Ollama 测试。
-- 也可通过 `POST /api/soul` 即时切换任意居民。
+- `default_soul` 控制普通居民默认灵魂。
+- `mayor_soul` 与 `mayor_soul_enabled` 控制镇长专属灵魂；镇长更替时会自动切换。
+- `agent_souls` 可为指定居民覆盖默认灵魂。
+- 也可通过 `POST /api/soul` 即时切换任意居民，或通过“全员 Ollama/Rule”批量切换。
 - 模型调用失败或返回无效操作时，会自动回退到规则灵魂，并记录 `fallback` 原因。
 - 后续换用更强模型，只需修改 `ollama.model` 或调用 `POST /api/model`，无需改代码。
 - 每次决策的 `reason` 与模型 `thinking` 会写入 SQLite 的 `agent_thoughts` 表，`thought_limit` 控制 API 返回条数。
@@ -108,13 +111,16 @@ python run.py --cli --ticks 300 --quiet
 
 - 职业分工、工具制作、采集、农耕、烹饪、交易与教学
 - 性别、婚姻、生育、亲子关系、教育与技能成长
-- 心情、轮休、居民区休息与爱好恢复
+- 初始随机镇长、死亡后选举、镇务指挥与人口增长目标
+- 镇长为独立职业；资源紧缺时职业间发起协作请求，镇长可有限招募临时人手
+- 科学家职业产出科研点，可升级场所、开设分店；人口增长后镇长派人开荒建新场所与道路
+- 心情、生存/繁衍目标驱动与爱好恢复（已移除轮休）
 - 娱乐场所、设备消耗与情绪反馈
 - 季节、天气、资源再生与市场价格波动
 - 人物感知、可执行操作、近期记忆与可插拔灵魂接口
 - 48×32 大地图、2x2 格场所地块、横穿小镇的河流与 4 座桥梁
 - 道路规划与 A* 寻路：河流不可通行，人物和动物跨河必须走桥，移动过程逐格沿路径推进
-- 本地 Ollama 灵魂，默认 `deepseek-r1:1.5b`，可运行时换模型
+- 本地 Ollama 灵魂，默认仅镇长使用，模型 `qwen2.5:7b`，可运行时切换
 - 像素风 Canvas 动画、场所招牌、人物/场所悬停简介
 - 地图拖拽、滚轮缩放、复位、场所下拉聚焦，以及点击人物/场所查看详情
 - 右侧事件、人物与关系面板，以及可切换的后台数据视图

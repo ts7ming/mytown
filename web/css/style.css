@@ -65,6 +65,12 @@ canvas {
 .focus-card .title { font-size: 13px; font-weight: 700; margin-bottom: 4px; padding-right: 18px; }
 .focus-card .desc { color: var(--muted); line-height: 1.6; }
 .focus-card .tag { display: inline-block; margin-top: 5px; font-size: 11px; color: var(--accent); }
+.focus-people { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+.focus-people .people-title { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+.focus-person {
+  background: #eaeef2; color: var(--text); border: 1px solid var(--border);
+  padding: 2px 7px; margin: 0 4px 4px 0; border-radius: 10px; font-size: 11px;
+}
 .focus-close {
   position: absolute; right: 6px; top: 6px; padding: 0 6px;
   background: transparent; color: var(--muted); border: 0; font-size: 16px;
@@ -128,6 +134,20 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #d8dee4; }
 th { color: var(--muted); font-weight: 500; font-size: 11px; }
 td { font-variant-numeric: tabular-nums; }
+.model-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 12px; font-size: 12px;
+}
+.model-row label { display: inline-flex; align-items: center; gap: 6px; }
+.model-row input {
+  border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px;
+  font-size: 12px; min-width: 180px;
+}
+.model-row button { padding: 5px 12px; font-size: 12px; }
+.soul-table select {
+  border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px;
+  background: #fff; color: var(--text); font-size: 12px;
+}
 .grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { background: #f6f8fa; border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 12px; white-space: nowrap; }
 .chip b { color: var(--accent); }

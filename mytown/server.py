@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import threading
-import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -29,14 +29,16 @@ class WorldApp:
         self.running = True
         self.lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
+        self._stop_event = threading.Event()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="world-ticker")
         self._thread.start()
 
     def _loop(self) -> None:
-        while True:
-            time.sleep(self.tick_seconds)
+        while not self._stop_event.is_set():
+            if self._stop_event.wait(self.tick_seconds):
+                break
             if self.running:
                 with self.lock:
                     self.world.step()
@@ -60,13 +62,41 @@ class WorldApp:
         with self.lock:
             return self.world.set_soul(agent_id, name)
 
+    def set_all_souls(self, name: str) -> int:
+        with self.lock:
+            return self.world.set_all_souls(name)
+
     def set_model(self, model: str) -> int:
         with self.lock:
             return self.world.mind.set_model(model)
 
+    def model_health(self) -> Dict[str, Any]:
+        """探测 Ollama 服务健康状态与可用模型，供后台面板展示。"""
+        config = self.world.registry.mind.get("ollama", {})
+        base_url = str(config.get("base_url", "http://127.0.0.1:11434")).rstrip("/")
+        result: Dict[str, Any] = {
+            "ok": False, "base_url": base_url,
+            "models": [], "error": "", "current": config.get("model", ""),
+        }
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/tags", timeout=2) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            result["models"] = sorted(
+                str(model.get("name", "")) for model in data.get("models", []) if model.get("name")
+            )
+            result["ok"] = True
+            result["current"] = self.world.registry.mind.get("ollama", {}).get("model", "")
+        except Exception as exc:
+            result["error"] = str(exc)[:160]
+        return result
+
     def close(self) -> None:
         self.set_running(False)
-        self.world.db.close()
+        self._stop_event.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=10)
+        with self.lock:
+            self.world.db.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -101,6 +131,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.app.snapshot())
         elif path == "api/souls":
             self._json({"souls": self.app.world.soul_names()})
+        elif path == "api/model/health":
+            self._json(self.app.model_health())
         elif path.startswith("api/mind/"):
             try:
                 agent_id = int(path.rsplit("/", 1)[1])
@@ -120,6 +152,15 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/resume":
             self.app.set_running(True)
             self._json({"running": True})
+        elif path == "/api/souls":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                name = str(payload["soul"])
+                updated = self.app.set_all_souls(name)
+                self._json({"soul": name, "updated": updated})
+            except (KeyError, TypeError, ValueError):
+                self._json({"error": "soul is required"}, 400)
         elif path == "/api/soul":
             try:
                 length = int(self.headers.get("Content-Length", 0))

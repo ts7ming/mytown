@@ -1,12 +1,20 @@
 const $ = id => document.getElementById(id);
 
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+}
+
 const PROF_LABELS = {
   farmer: '农民', chef: '厨师', craftsman: '工匠',
-  gatherer: '采集者', merchant: '商人', scholar: '学者'
+  gatherer: '采集者', merchant: '商人', scholar: '学者',
+  scientist: '科学家', mayor: '镇长'
 };
 const PROF_COLORS = {
   farmer: '#1a7f37', chef: '#9a6700', craftsman: '#8250df',
-  gatherer: '#1b7c83', merchant: '#bc4c00', scholar: '#0969da'
+  gatherer: '#1b7c83', merchant: '#bc4c00', scholar: '#0969da',
+  scientist: '#8250df', mayor: '#d29922'
 };
 const NODE_COLORS = {
   tree: '#1a7f37', forest: '#116329', ore_vein: '#57606a',

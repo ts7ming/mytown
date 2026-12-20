@@ -116,7 +116,7 @@ class MapView {
           x: d.x, y: d.y,
           content: {
             title: a.name, titleClass: 'font-person',
-            desc: a.bio, tag: `${a.profession_label} · ${a.task}`,
+            desc: a.bio, tag: `${a.role_label} · ${a.task}`,
           },
         };
       }
@@ -134,6 +134,20 @@ class MapView {
         };
       }
     }
+    for (const house of this.state.map.houses || []) {
+      const dx = Math.abs(mx - X(house.x + 0.5)) / cs;
+      const dy = Math.abs(my - Y(house.y + 0.5)) / cs;
+      if (Math.max(dx, dy) <= 0.7) {
+        return {
+          x: house.x + 0.5, y: house.y + 0.5,
+          content: {
+            title: house.label, titleClass: 'font-place',
+            desc: `住户 ${(house.members || []).map(m => m.name).join('、') || '暂无'}。家庭物品存放在这里。`,
+            tag: '私人住宅', people: house.members || [],
+          },
+        };
+      }
+    }
     let nearest = null;
     let nearestDist = Infinity;
     for (const loc of this.state.map.locations) {
@@ -146,11 +160,16 @@ class MapView {
       }
     }
     if (nearest) {
+      const here = (this.state.agents || []).filter(a => {
+        if (!a.alive) return false;
+        const d = this.display['a' + a.id] || a;
+        return Math.round(d.x) === nearest.x && Math.round(d.y) === nearest.y;
+      }).map(a => ({ id: a.id, name: a.name }));
       return {
         x: nearest.x + 0.5, y: nearest.y + 0.5,
         content: {
           title: nearest.label, titleClass: 'font-place',
-          desc: nearest.desc || '暂无介绍。', tag: '场所',
+          desc: nearest.desc || '暂无介绍。', tag: '场所', people: here,
         },
       };
     }
@@ -244,7 +263,25 @@ class MapView {
     const tag = document.createElement('div');
     tag.className = 'tag';
     tag.textContent = content.tag || '';
-    this.focusCard.append(title, desc, tag, close);
+    this.focusCard.append(title, desc, tag);
+    if (content.people?.length) {
+      const block = document.createElement('div');
+      block.className = 'focus-people';
+      const label = document.createElement('div');
+      label.className = 'people-title';
+      label.textContent = '此处的人物';
+      block.appendChild(label);
+      content.people.forEach(person => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'focus-person';
+        button.dataset.focusAgent = person.id;
+        button.textContent = person.name;
+        block.appendChild(button);
+      });
+      this.focusCard.appendChild(block);
+    }
+    this.focusCard.append(close);
     this.focusCard.hidden = false;
   }
 
@@ -473,6 +510,38 @@ class MapView {
     }
   }
 
+  drawHouseTile(ctx, house, geom) {
+    const { cs, ox, oy } = geom;
+    const bounds = this.visibleBounds(geom);
+    if (house.x < bounds.x0 || house.x > bounds.x1 || house.y < bounds.y0 || house.y > bounds.y1) return;
+    const occupied = (house.members || []).length > 0;
+    ctx.save();
+    ctx.translate(ox + house.x * cs, oy + house.y * cs);
+    const scale = cs / 32 * 0.78;
+    ctx.scale(scale, scale);
+    ctx.translate(4, 5);
+    this.drawHouse(ctx, 0, 0, occupied ? house.color || '#b0885a' : '#9aa0a6',
+      occupied ? '#f0e0c2' : '#e6e6e6');
+    ctx.restore();
+  }
+
+  drawFacility(ctx, facility, geom) {
+    if (!facility.branch) return;
+    const { cs, ox, oy } = geom;
+    const bounds = this.visibleBounds(geom);
+    if (facility.x < bounds.x0 || facility.x > bounds.x1
+        || facility.y < bounds.y0 || facility.y > bounds.y1) return;
+    ctx.save();
+    ctx.translate(ox + facility.x * cs, oy + facility.y * cs);
+    const scale = cs / 32 * 0.7;
+    ctx.scale(scale, scale);
+    this.drawHouse(ctx, 0, 0, facility.color || '#8250df', '#f0e2c0');
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText('L' + facility.level, 3, 12);
+    ctx.restore();
+  }
+
   drawLocation(ctx, loc, geom, pal) {
     const { cs, ox, oy } = geom;
     const roof = loc.color || '#c94c4c';
@@ -499,6 +568,15 @@ class MapView {
         this.drawHouse(ctx, 0, 0, '#3f7fd1', '#f0e2c0');
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(11, 9, 10, 2);
+        break;
+      case 'lab':
+        this.drawHouse(ctx, 0, 0, '#8250df', '#f0e2c0');
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(16, 13, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#8250df';
+        ctx.fillRect(15, 6, 2, 7);
         break;
       case 'market':
         ctx.fillStyle = '#5a3b22';
@@ -827,6 +905,8 @@ class MapView {
     this.drawRoads(ctx, geom, pal);
     this.drawRiver(ctx, geom);
     this.drawBridges(ctx, geom);
+    (state.map.houses || []).forEach(house => this.drawHouseTile(ctx, house, geom));
+    (state.map.facilities || []).forEach(f => this.drawFacility(ctx, f, geom));
     state.map.locations.forEach(loc => this.drawLocation(ctx, loc, geom, pal));
     state.plots.forEach(plot => this.drawPlot(ctx, plot, geom, pal));
     state.resource_nodes.forEach(node => this.drawResourceNode(ctx, node, geom));
@@ -873,7 +953,7 @@ class MapView {
 }
 
 const SIGN_STYLES = {
-  home: '#8a5a2b', school: '#1f5faa', market: '#a84300', workshop: '#6b3fc2',
+  home: '#8a5a2b', school: '#1f5faa', lab: '#6b3fc2', market: '#a84300', workshop: '#6b3fc2',
   kitchen: '#9a6700', field: '#1a7f37', pasture: '#2f8f3e', tree: '#276d2c',
   ore_vein: '#57606a', water_well: '#0969da', forest: '#116329', wild_field: '#5a8a1f',
   tavern: '#bc4c00', teahouse: '#3f8f57', theater: '#8250df', chess_garden: '#0969da',
@@ -881,7 +961,7 @@ const SIGN_STYLES = {
 };
 
 const VENUE_GROUND = {
-  home: '#e8ddc8', school: '#dce9f7', market: '#f6e0cd', workshop: '#e9def7',
+  home: '#e8ddc8', school: '#dce9f7', lab: '#e9def7', market: '#f6e0cd', workshop: '#e9def7',
   kitchen: '#f5e6cd', field: '#dce9c9', pasture: '#dff0d2', tree: '#d9ecd2',
   ore_vein: '#e2e5e9', water_well: '#d9edf7', forest: '#d6e8d4', wild_field: '#e8edc8',
   tavern: '#f5dfcc', teahouse: '#dfeedd', theater: '#eadcf5', chess_garden: '#dceaf7',

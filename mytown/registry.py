@@ -90,6 +90,8 @@ class Registry:
                  professions: Dict[str, Any], creatures: Dict[str, Any]):
         self.world = world
         self.rules = world["world"]
+        self.governance = world.get("governance", {})
+        self.science = world.get("science", {})
         self.mind = world.get("mind", {})
         self.map_config = world["map"]
         self.market = world["market"]
@@ -99,6 +101,7 @@ class Registry:
         self.plots = int(self.rules["plots"])
         self.resource_nodes = world["resource_nodes"]
         self.initial_warehouse = self.rules["initial_warehouse"]
+        self.houses = self.map_config.get("houses", [])
 
         self.elements: Dict[str, ElementDef] = {}
         for raw in items["elements"]:
@@ -128,6 +131,7 @@ class Registry:
         self.professions: Dict[str, ProfessionDef] = {}
         for raw in professions["professions"]:
             self.professions[raw["name"]] = ProfessionDef(**raw)
+        self.dependencies: Dict[str, Dict[str, str]] = professions.get("dependencies", {})
         self.personalities = professions["personalities"]
         self.preferences = professions["preferences"]
         self.hobbies: Dict[str, HobbyDef] = {}

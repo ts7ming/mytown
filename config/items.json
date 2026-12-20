@@ -14,6 +14,7 @@
     { "name": "seed",     "label": "种子",   "category": "seed",     "element": "土" },
     { "name": "crop",     "label": "谷物",   "category": "food_raw", "element": "木" },
     { "name": "food",     "label": "食物",   "category": "food",     "element": "火", "nutrition": 60 },
+    { "name": "berry",    "label": "野果",   "category": "food",     "element": "木", "nutrition": 20 },
     { "name": "egg",      "label": "鸡蛋",   "category": "food",     "element": "土", "nutrition": 40 },
     { "name": "milk",     "label": "牛奶",   "category": "food",     "element": "水", "nutrition": 50 },
     { "name": "wool",     "label": "羊毛",   "category": "material", "element": "木" },
@@ -35,7 +36,7 @@
     { "name": "make_hoe",    "label": "打造锄头", "output": "hoe",    "qty": 1, "tool": "hammer", "inputs": { "ore": 2, "wood": 2 } },
     { "name": "make_pot",    "label": "打造铁锅", "output": "pot",    "qty": 1, "tool": "hammer", "inputs": { "ore": 3 } },
     { "name": "make_axe",    "label": "打造斧头", "output": "axe",    "qty": 1, "tool": "hammer", "inputs": { "ore": 2, "wood": 1 } },
-    { "name": "cook_food",   "label": "烹饪食物", "output": "food",   "qty": 4, "tool": "pot",    "element": "火", "inputs": { "crop": 2, "firewood": 1 } }
+    { "name": "cook_food",   "label": "烹饪食物", "output": "food",   "qty": 6, "tool": "pot",    "element": "火", "inputs": { "crop": 2, "firewood": 1 } }
   ],
   "tool_targets": { "hammer": 1, "hoe": 1, "pot": 1, "axe": 1 },
   "element_recipes": [

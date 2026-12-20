@@ -35,6 +35,52 @@ CREATE TABLE IF NOT EXISTS element_recipe_elements (
 CREATE TABLE IF NOT EXISTS warehouse (
     item TEXT PRIMARY KEY, qty INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS houses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    color TEXT NOT NULL DEFAULT '#b0885a',
+    household_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS facilities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    site_key TEXT,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1,
+    branch INTEGER NOT NULL DEFAULT 0,
+    built_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS built_roads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,
+    x2 INTEGER NOT NULL, y2 INTEGER NOT NULL,
+    built_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    site_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    worker_id INTEGER NOT NULL,
+    required INTEGER NOT NULL DEFAULT 3,
+    progress INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS inventory (
+    agent_id INTEGER NOT NULL, item TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, item)
+);
+CREATE TABLE IF NOT EXISTS household_storage (
+    house_id INTEGER NOT NULL, item TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (house_id, item)
+);
 CREATE TABLE IF NOT EXISTS agents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -49,6 +95,8 @@ CREATE TABLE IF NOT EXISTS agents (
     preference TEXT NOT NULL DEFAULT '',
     mood REAL NOT NULL DEFAULT 60,
     hunger REAL NOT NULL DEFAULT 0,
+    gold REAL NOT NULL DEFAULT 0,
+    house_id INTEGER,
     task TEXT NOT NULL DEFAULT '',
     alive INTEGER NOT NULL DEFAULT 1,
     age INTEGER NOT NULL DEFAULT 0,
@@ -58,7 +106,11 @@ CREATE TABLE IF NOT EXISTS agents (
     target_y REAL,
     travel_ticks INTEGER NOT NULL DEFAULT 0,
     travel_path TEXT NOT NULL DEFAULT '[]',
-    travel_index INTEGER NOT NULL DEFAULT 0
+    travel_index INTEGER NOT NULL DEFAULT 0,
+    former_profession TEXT,
+    temporary INTEGER NOT NULL DEFAULT 0,
+    temp_until INTEGER NOT NULL DEFAULT 0,
+    project_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS animals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,6 +165,46 @@ CREATE TABLE IF NOT EXISTS agent_thoughts (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_thoughts_agent_tick
     ON agent_thoughts(agent_id, tick DESC);
+CREATE TABLE IF NOT EXISTS agent_relations (
+    owner_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
+    affinity REAL NOT NULL DEFAULT 0, trust REAL NOT NULL DEFAULT 0,
+    interactions INTEGER NOT NULL DEFAULT 0, last_tick INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (owner_id, target_id)
+);
+CREATE TABLE IF NOT EXISTS place_familiarity (
+    agent_id INTEGER NOT NULL, place TEXT NOT NULL,
+    familiarity REAL NOT NULL DEFAULT 0, visits INTEGER NOT NULL DEFAULT 0,
+    last_tick INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, place)
+);
+CREATE TABLE IF NOT EXISTS agent_memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER NOT NULL, tick INTEGER NOT NULL,
+    kind TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '', importance REAL NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memories_agent_tick
+    ON agent_memories(agent_id, tick DESC);
+CREATE TABLE IF NOT EXISTS agent_traits (
+    agent_id INTEGER NOT NULL, trait TEXT NOT NULL,
+    value REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, trait)
+);
+CREATE TABLE IF NOT EXISTS profession_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tick INTEGER NOT NULL,
+    requester_id INTEGER NOT NULL,
+    profession TEXT NOT NULL,
+    target_profession TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'resource',
+    item TEXT,
+    qty INTEGER NOT NULL DEFAULT 1,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    resolved_tick INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_profession_requests_status
+    ON profession_requests(status, target_profession, tick DESC);
 """
 
 AGENT_EXTRA_COLUMNS = (
@@ -125,6 +217,12 @@ AGENT_EXTRA_COLUMNS = (
     ("hobby", "TEXT NOT NULL DEFAULT ''"),
     ("preference", "TEXT NOT NULL DEFAULT ''"),
     ("mood", "REAL NOT NULL DEFAULT 60"),
+    ("gold", "REAL NOT NULL DEFAULT 0"),
+    ("house_id", "INTEGER"),
+    ("former_profession", "TEXT"),
+    ("temporary", "INTEGER NOT NULL DEFAULT 0"),
+    ("temp_until", "INTEGER NOT NULL DEFAULT 0"),
+    ("project_id", "INTEGER"),
 )
 SPATIAL_COLUMNS = (
     ("x", "REAL NOT NULL DEFAULT 10"),

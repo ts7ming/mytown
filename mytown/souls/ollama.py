@@ -6,7 +6,7 @@ import re
 import urllib.request
 from typing import Any, Dict, Optional
 
-from ..cognition import Decision, Perception, Soul, register_soul
+from ..cognition import GOVERNANCE_LABELS, Decision, Perception, Soul, register_soul
 from .rule import RuleSoul
 
 
@@ -26,14 +26,23 @@ class OllamaSoul(Soul):
         fallback = str(self.config.get("fallback_soul", "rule"))
         if fallback == self.name:
             fallback = "rule"
-        self.fallback_soul = RuleSoul(agent_id=agent_id, memory_size=0)
         self.fallback_name = fallback
+        try:
+            from ..cognition import build_soul
+            self.fallback_soul = build_soul(fallback, agent_id=agent_id, memory_size=0)
+        except Exception:
+            self.fallback_soul = RuleSoul(agent_id=agent_id, memory_size=0)
+            self.fallback_name = "rule"
         self._disabled_until = 0
+        self._marriage_disabled_until = 0
+        self._marriage_cooldown_ticks = max(1, int(config.get("marriage_cooldown_ticks", 20))) \
+            if config else 20
 
     def set_model(self, model: str) -> str:
         self.model = str(model)
         self.config["model"] = self.model
         self._disabled_until = 0
+        self._marriage_disabled_until = 0
         return self.model
 
     def _fallback(self, perception: Perception, reason: str) -> Decision:
@@ -41,56 +50,68 @@ class OllamaSoul(Soul):
             decision = self.fallback_soul.decide(perception)
         except Exception:
             decision = Decision("idle", reason="规则灵魂也不可用")
-        decision.reason = f"[Ollama回退/{self.model}] {reason}；规则建议：{decision.reason}"
-        decision.metadata = {"model": self.model, "ollama": False, "fallback": reason}
+        decision.reason = f"[Ollama回退/{self.model}→{self.fallback_name}] {reason}；建议：{decision.reason}"
+        decision.metadata = {
+            "model": self.model, "ollama": False,
+            "fallback": reason, "fallback_soul": self.fallback_name,
+        }
         return decision
 
+    def _extract_json(self, text: str) -> Dict[str, Any]:
+        text = text.strip()
+        blocks = re.findall(r"```(?:json)?\s*(.*?)```", text, re.S)
+        if blocks:
+            text = blocks[-1].strip()
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("模型未返回 JSON 对象")
+        data = json.loads(text[start:end + 1])
+        if not isinstance(data, dict):
+            raise ValueError("模型返回的 JSON 不是对象")
+        return data
+
     def _prompt(self, perception: Perception) -> str:
-        self_state = perception.self_state
-        summary = {
-            "tick": perception.tick,
-            "season": perception.season,
-            "weather": perception.weather,
-            "self": {
-                "name": self_state.get("name"),
-                "profession": self_state.get("profession_label"),
-                "age": self_state.get("age"),
-                "hunger": round(float(self_state.get("hunger", 0)), 1),
-                "mood": round(float(self_state.get("mood", 0)), 1),
-                "personality": self_state.get("personality"),
-                "hobby": self_state.get("hobby"),
-                "x": self_state.get("x"), "y": self_state.get("y"),
-            },
-            "location": perception.location.get("label"),
-            "relationships": perception.relationships,
-            "nearby": [
-                {"name": item["name"], "relation": item["relation"], "distance": item["distance"]}
-                for item in perception.nearby_agents[:4]
-            ],
-            "situation": {
-                "food": perception.environment.get("food"),
-                "arrived": perception.environment.get("arrived"),
-                "resting": perception.environment.get("resting"),
-                "work": perception.environment.get("work_location"),
-                "hobby": perception.environment.get("hobby_location"),
-                "target": perception.environment.get("travel_target"),
-                "warehouse": perception.environment.get("warehouse", [])[:6],
-            },
-            "memory": [
-                {"action": item.get("action"), "reason": item.get("reason")}
-                for item in perception.memory[-3:]
-            ],
-        }
-        actions = "\n".join(
-            f"- {item['key']}：{item['label']}" for item in perception.available_actions
+        """核心感知常驻，扩展感知按 token 预算裁剪，不丢失身份与行动后果。"""
+        core = perception.core_dict()
+        extended = perception.extended_dict(
+            max(1, int(self.config.get("memory_max_items", 6)))
         )
-        return (
-            "你是小镇居民，根据感知选择一个下一步行动。\n"
-            "只输出合法 JSON，不要解释，不要 Markdown。\n"
-            "字段：action、target、reason、confidence。\n"
+        actions = "\n".join(
+            f"- {item['key']}（{item['label']}）：{item.get('description', '')} "
+            f"后果：{item.get('effects', '')}"
+            for item in perception.available_actions
+        )
+        header = (
+            "你是小镇居民，以生存（获得食物、避免饥饿）和繁衍（维持家庭、积累资源、择偶育儿）为目标，"
+            "并听从镇长发布的全镇指令。\n"
+            "只输出合法 JSON，不要解释，不要 Markdown。字段：action、target、reason、confidence。\n"
             "action 必须严格来自可选操作 key；不需要 target 时填空字符串。\n"
-            f"可选操作：\n{actions}\n"
-            f"感知：{json.dumps(summary, ensure_ascii=False)}"
+            "提示中包含与某人的关系史、地点熟悉度与重大事件记忆，请优先考虑自身资源与长期关系。\n"
+        )
+        if (any(item["key"] == "build" for item in perception.available_actions)
+                and perception.environment.get("project")):
+            header += "你被派往开荒：本轮 action 必须为 build，不得选择其他操作。\n"
+        elif (any(item["key"] == "govern" for item in perception.available_actions)
+                and perception.environment.get("govern_due")):
+            header += "你是镇长且镇务到期：本轮 action 必须为 govern，不得选择其他操作。\n"
+        core_text = json.dumps(core, ensure_ascii=False)
+        ext_text = json.dumps(extended, ensure_ascii=False)
+        budget = max(800, int(self.config.get("prompt_max_chars", 4000)))
+        drop_order = ["nearby_locations", "warehouse", "prices", "nearby_agents", "memories"]
+        while (len(header) + len(actions) + len(core_text) + len(ext_text) > budget
+               and drop_order):
+            extended.pop(drop_order.pop(0), None)
+            ext_text = json.dumps(extended, ensure_ascii=False)
+        fixed = len(header) + len(actions)
+        core_room = max(200, int((budget - fixed) * 0.65))
+        if len(core_text) > core_room:
+            core_text = core_text[:core_room] + "…（按预算截断）"
+        ext_room = max(0, budget - fixed - len(core_text))
+        if len(ext_text) > ext_room:
+            ext_text = (ext_text[:ext_room] + "…") if ext_room > 0 else ""
+        return (
+            f"{header}\n可选操作及后果：\n{actions}\n"
+            f"核心感知：{core_text}\n扩展感知：{ext_text}"
         )
 
     def _call(self, prompt: str) -> Dict[str, str]:
@@ -119,15 +140,7 @@ class OllamaSoul(Soul):
         }
 
     def _parse(self, text: str, perception: Perception) -> Decision:
-        text = text.strip()
-        blocks = re.findall(r"```(?:json)?\s*(.*?)```", text, re.S)
-        if blocks:
-            text = blocks[-1].strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError("模型未返回 JSON 对象")
-
-        data = json.loads(text[start:end + 1])
+        data = self._extract_json(text)
         action = str(data.get("action", "")).strip().lower()
         valid_actions = {item["key"] for item in perception.available_actions}
         if action not in valid_actions:
@@ -137,7 +150,7 @@ class OllamaSoul(Soul):
         target = None if target in (None, "", "null") else str(target).strip()
         if target:
             valid_targets = {item["key"] for item in perception.nearby_locations}
-            for key in ("rest_location", "work_location", "hobby_location"):
+            for key in ("work_location", "hobby_location"):
                 value = perception.environment.get(key)
                 if value:
                     valid_targets.add(str(value))
@@ -171,3 +184,125 @@ class OllamaSoul(Soul):
         except Exception as exc:
             self._disabled_until = perception.tick + self.cooldown_ticks
             return self._fallback(perception, str(exc)[:160])
+
+    def _social_call(self, prompt: str, tick: int, kind: str) -> Dict[str, Any]:
+        response = self._call(prompt)
+        data = self._extract_json(response["content"])
+        return {
+            **data,
+            "accept": bool(data.get("accept", False)),
+            "priority": str(data.get("priority", "")),
+            "reason": str(data.get("reason", ""))[:160] or "模型未说明原因",
+            "confidence": data.get("confidence"),
+            "thinking": str(response.get("thinking", ""))[:8000],
+        }
+
+    def _social_fallback(self, decision: Decision, reason: str) -> Decision:
+        decision.reason = f"[Ollama回退/{self.model}] {reason[:100]}；{decision.reason}"
+        decision.metadata = {
+            **decision.metadata,
+            "model": self.model, "ollama": False, "fallback": reason[:100],
+            "fallback_soul": self.fallback_name,
+        }
+        return decision
+
+    def marriage_decision(self, me: Dict[str, Any], other: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._marriage_disabled_until:
+            return self._social_fallback(
+                super().marriage_decision(me, other), "Ollama 社交决策冷却中"
+            )
+        prompt = (
+            "你是小镇居民，正在考虑是否愿意与对方结为伴侣。\n"
+            "只输出合法 JSON：{\"accept\": true 或 false, \"reason\": \"简短原因\", "
+            "\"confidence\": 0到1}。请结合性格、心情、财富与已有关系史判断。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"对方：{json.dumps(other, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "marriage")
+            try:
+                confidence = float(result["confidence"])
+            except (TypeError, ValueError):
+                confidence = 0.8
+            return Decision(
+                "marry" if result["accept"] else "decline",
+                reason=result["reason"], confidence=confidence,
+                metadata={"model": self.model, "ollama": True,
+                          "thinking": result["thinking"]},
+            )
+        except Exception as exc:
+            self._marriage_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(super().marriage_decision(me, other), str(exc))
+
+    def birth_decision(self, me: Dict[str, Any], partner: Dict[str, Any],
+                       context: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._marriage_disabled_until:
+            return self._social_fallback(
+                super().birth_decision(me, partner, context), "Ollama 社交决策冷却中"
+            )
+        prompt = (
+            "你是小镇居民，正在与伴侣考虑是否要孩子。\n"
+            "只输出合法 JSON：{\"accept\": true 或 false, \"reason\": \"简短原因\", "
+            "\"confidence\": 0到1}。请结合双方年龄、住所、食物与财富判断。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"伴侣：{json.dumps(partner, ensure_ascii=False)}\n"
+            f"家庭条件：{json.dumps(context, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "birth")
+            try:
+                confidence = float(result["confidence"])
+            except (TypeError, ValueError):
+                confidence = 0.8
+            return Decision(
+                "birth" if result["accept"] else "delay",
+                reason=result["reason"], confidence=confidence,
+                metadata={"model": self.model, "ollama": True,
+                          "thinking": result["thinking"]},
+            )
+        except Exception as exc:
+            self._marriage_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(
+                super().birth_decision(me, partner, context), str(exc)
+            )
+
+    def govern_decision(self, me: Dict[str, Any], context: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._marriage_disabled_until:
+            return self._social_fallback(
+                super().govern_decision(me, context), "Ollama 社交决策冷却中"
+            )
+        prompt = (
+            "你是小镇镇长。唯一目标是让人口越来越多、死亡越来越少。\n"
+            "从 priority 中选一个：relief（救灾减亡）、food（保障粮食）、"
+            "birth（鼓励生育）、growth（发展人口）。\n"
+            "只输出合法 JSON：{\"priority\": \"...\", \"reason\": \"简短原因\", "
+            "\"confidence\": 0到1}。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"镇情：{json.dumps(context, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "govern")
+            priority = str(result.get("priority", "")).strip().lower()
+            if priority not in GOVERNANCE_LABELS:
+                raise ValueError(f"无效镇务优先级: {priority}")
+            try:
+                confidence = float(result["confidence"])
+            except (TypeError, ValueError):
+                confidence = 0.85
+            order = {
+                "priority": priority, "label": GOVERNANCE_LABELS[priority],
+                "reason": result["reason"], "tick": tick,
+                "mayor_id": int(me.get("id", 0)),
+            }
+            return Decision(
+                "govern", target=priority, reason=result["reason"],
+                confidence=confidence,
+                metadata={"model": self.model, "ollama": True,
+                          "order": order, "thinking": result["thinking"]},
+            )
+        except Exception as exc:
+            self._marriage_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(super().govern_decision(me, context), str(exc))

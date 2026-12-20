@@ -28,29 +28,137 @@ def _bonus(world: Any, agent: sqlite3.Row) -> int:
     return agent["skill"] // divisor if divisor else 0
 
 
+def _order_priority(world: Any) -> str:
+    return str(world.governance_order().get("priority", "growth"))
+
+
+def _ask(world: Any, agent: sqlite3.Row, item: str, reason: str,
+         escalate: bool = False) -> None:
+    world.request_resource(agent, item, 1, reason, escalate=escalate)
+
+
+@register("build")
+def build(world: Any, agent: sqlite3.Row) -> str:
+    return world.advance_project(agent)
+
+
+@register("govern")
+def govern(world: Any, agent: sqlite3.Row) -> str:
+    if not world.is_mayor(agent):
+        return "非镇长"
+    if not world.governor_due():
+        return "镇务已定"
+    decision = world.mind.govern_decision(agent)
+    order = decision.metadata.get("order") or {
+        "priority": decision.target or "growth",
+        "label": "发展人口", "reason": decision.reason,
+    }
+    situation = world.governance_context()
+    labels = {
+        "relief": "救灾减亡", "food": "保障粮食",
+        "birth": "鼓励生育", "growth": "发展人口",
+    }
+    if situation["deaths"] > 0 or situation["hungry"] >= situation["hungry_alert"]:
+        order = {
+            **order, "priority": "relief", "label": labels["relief"],
+            "reason": f"镇长职责强制：死亡 {situation['deaths']}、饥饿 {situation['hungry']} 人，先减少死亡。",
+        }
+    elif situation["food"] < situation["food_alert"] * 2:
+        order = {
+            **order, "priority": "food", "label": labels["food"],
+            "reason": f"镇长职责强制：全镇食物仅 {situation['food']}，先保障粮食。",
+        }
+    world.issue_order(order)
+    world.collect_taxes()
+    world.process_mayor_requests()
+    world.expand_town()
+    relief = world.dispatch_relief()
+    detail = (
+        f"发布镇务：{order.get('label')}。{order.get('reason', '')}"
+        f"（调度 {relief['delivered']} 份粮食救济）"
+    )
+    world.remember(
+        int(agent["id"]), "govern", order.get("priority", "growth"), detail, 8,
+    )
+    world.adjust_trait(int(agent["id"]), "勤勉", 0.02)
+    return "发布镇务·" + str(order.get("label", "发展人口"))
+
+
+@register("research")
+def research(world: Any, agent: sqlite3.Row) -> str:
+    if not world.ensure_at("agents", agent, world.location("lab")):
+        return "前往实验室"
+    config = world.registry.science
+    gain = max(1, int(
+        int(config.get("research_per_tick", 2)) * world.facility_multiplier("lab")
+    ))
+    world.adjust_science(gain)
+    world.log(agent["name"], "科研", f"科学点 +{gain}")
+    request = world.db.one(
+        "SELECT item FROM profession_requests WHERE status='open' AND item IS NOT NULL "
+        "ORDER BY tick DESC,id DESC LIMIT 1"
+    )
+    kind = world.facility_for_item(request["item"]) if request else "field"
+    if world.tick() % max(1, int(config.get("upgrade_interval_ticks", 12))) == 0:
+        world.upgrade_facility(kind)
+    if world.tick() % max(1, int(config.get("branch_interval_ticks", 24))) == 0:
+        world.add_branch(kind)
+    return "科研"
+
+
 @register("gather")
 def gather(world: Any, agent: sqlite3.Row) -> str:
-    nodes = world.db.query("SELECT * FROM resource_nodes WHERE amount > 0 ORDER BY id")
+    nodes = list(world.db.query("SELECT * FROM resource_nodes WHERE amount > 0 ORDER BY id"))
     if not nodes:
+        _ask(world, agent, "food", "采集点已枯竭，请求镇长增派人手", escalate=True)
         return "无资源可采"
-    node = min(nodes, key=lambda n: (world.qty(n["item"]), n["id"]))
+    requested = world.requested_item("gatherer")
+    if requested:
+        targeted = [n for n in nodes if n["item"] == requested]
+        if targeted:
+            nodes = targeted
+    priority = _order_priority(world)
+    preferred: list = []
+    if world.total_item("seed") < 6:
+        preferred = [n for n in nodes if n["item"] == "seed"]
+    elif world.total_item("crop") >= 2 and world.total_item("firewood") < 6:
+        preferred = [n for n in nodes if n["item"] == "firewood"]
+    elif world.total_item("food") < 10:
+        preferred = [n for n in nodes if n["item"] == "berry"]
+    elif priority in ("food", "relief"):
+        preferred = [n for n in nodes if n["item"] in ("berry", "water", "seed", "firewood")]
+    if preferred:
+        nodes = preferred
+    node = min(nodes, key=lambda n: (world.total_item(n["item"]), n["id"]))
     if not world.ensure_at("agents", agent, world.location(node["kind"])):
         return "前往采集点"
-    amount = min(3 + _bonus(world, agent), node["amount"])
+    amount = min(
+        max(1, int((3 + _bonus(world, agent)) * world.facility_multiplier(node["kind"]))),
+        node["amount"],
+    )
     world.db.execute(
         "UPDATE resource_nodes SET amount = amount - ? WHERE id=?", (amount, node["id"])
     )
-    world.add(node["item"], amount)
-    world.log(agent["name"], "采集", f"{world.label(node['item'])} +{amount}")
+    personal = world.produce(agent, node["item"], amount)
+    world.log(agent["name"], "采集",
+              f"{world.label(node['item'])} +{amount}（个人 +{personal}）")
     return "采集"
 
 
 @register("farm")
 def farm(world: Any, agent: sqlite3.Row) -> str:
-    if world.qty("hoe") < 1:
+    if not world.has(agent, "hoe"):
+        _ask(world, agent, "hoe", "农民缺少锄头")
         return "缺少锄头"
     bonus = _bonus(world, agent)
-    harvest_qty = int(world.registry.rules["yield_per_harvest"]) + bonus
+    if world.requested_item("farmer") == "crop":
+        bonus += 2
+    if _order_priority(world) in ("food", "relief"):
+        bonus += 2
+    harvest_qty = max(1, int(
+        (int(world.registry.rules["yield_per_harvest"]) + bonus)
+        * world.facility_multiplier("field")
+    ))
     seed_back = int(world.registry.rules.get("seed_per_harvest", 1))
 
     ready = world.db.one(
@@ -60,54 +168,74 @@ def farm(world: Any, agent: sqlite3.Row) -> str:
         if not world.ensure_at("agents", agent, world.plot_location(ready["id"])):
             return "前往农田"
         world.db.execute("UPDATE plots SET crop=NULL, growth=0, water=0 WHERE id=?", (ready["id"],))
-        world.add("crop", harvest_qty)
-        world.add("seed", seed_back)
-        world.log(agent["name"], "收割", f"谷物 +{harvest_qty}，种子 +{seed_back}")
+        crop_personal = world.produce(agent, "crop", harvest_qty)
+        world.produce(agent, "seed", seed_back)
+        world.log(agent["name"], "收割",
+                  f"谷物 +{harvest_qty}（个人 +{crop_personal}），种子 +{seed_back}")
         return "收割"
 
     thirsty = world.db.one(
         "SELECT * FROM plots WHERE crop IS NOT NULL AND water = 0 AND growth < grow_need LIMIT 1"
     )
-    if thirsty and world.qty("water") >= 1:
-        if not world.ensure_at("agents", agent, world.plot_location(thirsty["id"])):
-            return "前往农田"
-        world.take("water", 1)
-        world.db.execute("UPDATE plots SET water = water + 1 WHERE id=?", (thirsty["id"],))
-        world.log(agent["name"], "灌溉", "水 -1")
-        return "灌溉"
+    if thirsty:
+        if not world.has(agent, "water"):
+            _ask(world, agent, "water", "田地缺水")
+        else:
+            if not world.ensure_at("agents", agent, world.plot_location(thirsty["id"])):
+                return "前往农田"
+            world.take_for(agent, "water", 1)
+            world.db.execute("UPDATE plots SET water = water + 1 WHERE id=?", (thirsty["id"],))
+            world.log(agent["name"], "灌溉", "水 -1")
+            return "灌溉"
 
     empty = world.db.one("SELECT * FROM plots WHERE crop IS NULL LIMIT 1")
-    if empty and world.qty("seed") >= 1 and world.qty("water") >= 1:
+    if empty and not world.has(agent, "seed"):
+        _ask(world, agent, "seed", "农田缺种子")
+    if empty and not world.has(agent, "water"):
+        _ask(world, agent, "water", "农田缺水")
+    if empty and world.has(agent, "seed") and world.has(agent, "water"):
         if not world.ensure_at("agents", agent, world.plot_location(empty["id"])):
             return "前往农田"
-        world.take("seed", 1)
-        world.take("water", 1)
+        world.take_for(agent, "seed", 1)
+        world.take_for(agent, "water", 1)
         world.db.execute(
             "UPDATE plots SET crop='crop', growth=0, water=1, owner_id=? WHERE id=?",
             (agent["id"], empty["id"]),
         )
         world.log(agent["name"], "播种", "种子 -1，水 -1")
         return "播种"
+    _ask(world, agent, "crop", "耕地不足，请求镇长增派农民", escalate=True)
     return "等待田地"
 
 
 @register("cook")
 def cook(world: Any, agent: sqlite3.Row) -> str:
-    if world.qty("pot") < 1:
+    if not world.has(agent, "pot"):
+        _ask(world, agent, "pot", "厨房缺少铁锅")
         return "缺少铁锅"
     if not world.ensure_at("agents", agent, world.location("kitchen")):
         return "前往厨房"
+    for item in ("crop", "firewood"):
+        if not world.has(agent, item):
+            _ask(world, agent, item, f"烹饪缺少{item}")
     bonus = _bonus(world, agent)
+    if world.requested_item("chef") == "food":
+        bonus += 1
+    if _order_priority(world) in ("food", "relief"):
+        bonus += 1
     for recipe in world.registry.recipes:
         if recipe.tool != "pot":
             continue
-        if not world.element_available(recipe.element):
+        if not world.element_available_for(agent, recipe.element):
             continue
-        if not world.consume(recipe.inputs):
+        if not world.consume_for(agent, recipe.inputs):
             continue
-        world.add(recipe.output, recipe.qty + bonus)
-        world.log(agent["name"], recipe.label, f"{world.label(recipe.output)} +{recipe.qty + bonus}")
+        qty = max(1, int((recipe.qty + bonus) * world.facility_multiplier("kitchen")))
+        personal = world.produce(agent, recipe.output, qty)
+        world.log(agent["name"], recipe.label,
+                  f"{world.label(recipe.output)} +{qty}（个人 +{personal}）")
         return recipe.label
+    _ask(world, agent, "food", "厨房原料不足，请求镇长增派采集或农夫", escalate=True)
     return "食材不足"
 
 
@@ -115,72 +243,118 @@ def cook(world: Any, agent: sqlite3.Row) -> str:
 def craft(world: Any, agent: sqlite3.Row) -> str:
     if not world.ensure_at("agents", agent, world.location("workshop")):
         return "前往工坊"
+    if not world.has(agent, "hammer"):
+        _ask(world, agent, "hammer", "工匠缺少铁锤")
+    for item in ("ore", "wood"):
+        if not world.has(agent, item):
+            _ask(world, agent, item, f"工坊缺少{item}")
     bonus = _bonus(world, agent)
+    if world.requested_item("craftsman"):
+        bonus += 1
     tool_recipes = [r for r in world.registry.recipes if world.category(r.output) == "tool"]
     tool_recipes.sort(key=lambda r: 0 if r.tool is None else 1)
     for recipe in tool_recipes:
-        if world.qty(recipe.output) >= int(world.registry.tool_targets.get(recipe.output, 1)):
+        target = int(world.registry.tool_targets.get(recipe.output, 1))
+        if world.has(agent, recipe.output, target):
             continue
-        if recipe.tool and world.qty(recipe.tool) < 1:
+        if recipe.tool and not world.has(agent, recipe.tool):
             continue
-        if not world.element_available(recipe.element):
+        if not world.element_available_for(agent, recipe.element):
             continue
-        if not world.consume(recipe.inputs):
+        if not world.consume_for(agent, recipe.inputs):
             continue
-        world.add(recipe.output, recipe.qty + (bonus if recipe.qty == 1 else 0))
-        world.log(agent["name"], recipe.label, f"{world.label(recipe.output)} +{recipe.qty}")
+        qty = max(1, int(
+            (recipe.qty + (bonus if recipe.qty == 1 else 0))
+            * world.facility_multiplier("workshop")
+        ))
+        personal = world.produce(agent, recipe.output, qty)
+        world.log(agent["name"], recipe.label,
+                  f"{world.label(recipe.output)} +{qty}（个人 +{personal}）")
         return recipe.label
-    return transform(world, agent) if world.element_recipes_available() else "打造停滞"
+    result = transform(world, agent) if world.element_recipes_available() else "打造停滞"
+    if result in ("无转化", "打造停滞"):
+        _ask(world, agent, "ore", "工坊原料不足，请求镇长招募临时采集者", escalate=True)
+    return result
 
 
 @register("transform")
 def transform(world: Any, agent: sqlite3.Row) -> str:
     if not world.ensure_at("agents", agent, world.location("workshop")):
         return "前往工坊"
-    for recipe in world.registry.element_recipes:
-        if world.qty(recipe.output) >= recipe.target:
+    recipes = list(world.registry.element_recipes)
+    if _order_priority(world) in ("food", "relief"):
+        recipes.sort(key=lambda r: 0 if world.category(r.output) == "food" else 1)
+    for recipe in recipes:
+        if world.has(agent, recipe.output, recipe.target):
             continue
-        if not all(world.element_available(e) for e in recipe.element_names):
+        if not all(world.element_available_for(agent, e) for e in recipe.element_names):
             continue
-        if not world.consume(recipe.inputs):
+        if not world.consume_for(agent, recipe.inputs):
             continue
-        world.add(recipe.output, recipe.qty)
-        world.log(agent["name"], recipe.label, f"{world.label(recipe.output)} +{recipe.qty}")
+        qty = max(1, int(recipe.qty * world.facility_multiplier("workshop")))
+        personal = world.produce(agent, recipe.output, qty)
+        world.log(agent["name"], recipe.label,
+                  f"{world.label(recipe.output)} +{qty}（个人 +{personal}）")
         return recipe.label
     return "无转化"
 
 
 @register("trade")
 def trade(world: Any, agent: sqlite3.Row) -> str:
+    """商人与市场交易：买卖都使用自己的钱包与背包，不再围绕全镇仓库。"""
     if not world.ensure_at("agents", agent, world.location("market")):
         return "前往市集"
     market = world.registry.market
     impact = float(market.get("price_impact", 0.05))
-    for item, target in market["stock_targets"].items():
-        gap = world.qty(item) - int(target)
-        if gap == 0:
+    agent_id = int(agent["id"])
+    preferred = agent["preference"]
+
+    for item, bag_qty in sorted(world.inventory(agent_id).items()):
+        if bag_qty < 2 or item == preferred or world.category(item) == "tool":
             continue
         price = world.price(item)
         if price <= 0:
             continue
-        if gap > 0:
-            qty = min(gap, 5)
-            world.take(item, qty)
-            revenue = qty * price
-            world.adjust_gold(revenue)
-            world.set_price(item, price * (1 - impact))
-            world.log(agent["name"], "出售", f"{world.label(item)} x{qty} +{revenue:.0f}金")
-            world.record_trade("卖出", item, qty, price, revenue)
-            return "出售"
-        qty = min(-gap, 5, int(world.gold() // price))
-        if qty > 0:
-            cost = qty * price
-            world.add(item, qty)
-            world.adjust_gold(-cost)
-            world.set_price(item, price * (1 + impact))
-            world.log(agent["name"], "采购", f"{world.label(item)} x{qty} -{cost:.0f}金")
-            world.record_trade("买入", item, qty, price, -cost)
-            return "采购"
+        qty = min(bag_qty - 1, 5)
+        revenue = round(qty * price, 2)
+        world.inv_take(agent_id, item, qty)
+        world.adjust_agent_gold(agent_id, revenue)
+        world.set_price(item, price * (1 - impact))
+        world.log(agent["name"], "出售",
+                  f"{world.label(item)} x{qty} +{revenue:.0f}金（个人）")
+        world.record_trade("卖出", item, qty, price, revenue)
+        world.remember(agent_id, "trade", item,
+                       f"在市场出售 {world.label(item)} x{qty}，赚得 {revenue:.0f} 金。", 2)
+        return "出售"
+
+    need_order = (
+        ("food", preferred, "seed", "water", "ale", "tea")
+        if _order_priority(world) in ("food", "relief", "birth")
+        else (preferred, "food", "seed", "water", "ale", "tea")
+    )
+    needs = [item for item in need_order if item]
+    for item in dict.fromkeys(needs):
+        price = world.price(item)
+        if price <= 0:
+            continue
+        affordable = int(world.agent_gold(agent_id) // price)
+        demand = max(0, 4 - world.inv_qty(agent_id, item))
+        qty = min(demand, affordable, max(1, int(5 * world.facility_multiplier("market"))))
+        if qty <= 0:
+            continue
+        cost = round(qty * price, 2)
+        world.inv_add(agent_id, item, qty)
+        world.adjust_agent_gold(agent_id, -cost)
+        world.set_price(item, price * (1 + impact))
+        world.log(agent["name"], "采购",
+                  f"{world.label(item)} x{qty} -{cost:.0f}金（个人）")
+        world.record_trade("买入", item, qty, price, -cost)
+        world.remember(agent_id, "trade", item,
+                       f"在市场采购 {world.label(item)} x{qty}，花费 {cost:.0f} 金。", 2)
+        world.adjust_trait(agent_id, "勤勉", 0.01)
+        return "采购"
+    if world.total_item("food") < 8:
+        _ask(world, agent, "food", "市集无粮可买，请求镇长调配", escalate=True)
     return "观望"
 
 
@@ -188,12 +362,12 @@ def trade(world: Any, agent: sqlite3.Row) -> str:
 def hobby(world: Any, agent: sqlite3.Row) -> str:
     definition = world.registry.hobbies.get(agent["hobby"])
     if not definition:
-        return "休息"
-    if definition.requires and world.qty(definition.requires) < 1:
+        return "休闲"
+    if definition.requires and not world.has(agent, definition.requires):
         return f"缺少{world.label(definition.requires)}"
     if not world.ensure_at("agents", agent, world.location(definition.location)):
         return "前往休闲"
-    if definition.consumes and not world.take(definition.consumes, 1):
+    if definition.consumes and not world.take_for(agent, definition.consumes, 1):
         return f"缺少{world.label(definition.consumes)}"
 
     gain = float(world.registry.rules.get("mood_gain_per_hobby", 8))
@@ -204,34 +378,7 @@ def hobby(world: Any, agent: sqlite3.Row) -> str:
         "UPDATE agents SET mood = MIN(100, mood + ?), education = education + ? WHERE id=?",
         (gain, education, agent["id"]),
     )
-    return "休息·" + definition.label
-
-
-@register("rest")
-def rest(world: Any, agent: sqlite3.Row) -> str:
-    """轮休时先回到居民区，再在住处进行爱好恢复。"""
-    key = world.registry.rules.get("rest_location", "residence")
-    if not world.ensure_at("agents", agent, world.location(key)):
-        return "前往居民区"
-
-    definition = world.registry.hobbies.get(agent["hobby"])
-    usable = True
-    if definition and definition.requires and world.qty(definition.requires) < 1:
-        usable = False
-    if definition and definition.consumes and not world.take(definition.consumes, 1):
-        usable = False
-    label = definition.label if definition and usable else "休息"
-    effect = definition.effect if definition and usable else "none"
-
-    gain = float(world.registry.rules.get("mood_gain_per_hobby", 8))
-    if effect == "mood":
-        gain += 4
-    education = 1 if effect in ("education", "skill") else 0
-    world.db.execute(
-        "UPDATE agents SET mood = MIN(100, mood + ?), education = education + ? WHERE id=?",
-        (gain, education, agent["id"]),
-    )
-    return "休息·" + label
+    return "休闲·" + definition.label
 
 
 @register("teach")
@@ -243,9 +390,11 @@ def teach(world: Any, agent: sqlite3.Row) -> str:
         "SELECT id FROM agents WHERE alive = 1 AND age < ? AND id != ?", (adult_age, agent["id"])
     )
     if pupils:
+        gain = max(1, int(2 * world.facility_multiplier("school")))
         for pupil in pupils:
             world.db.execute(
-                "UPDATE agents SET education = education + 2 WHERE id=?", (pupil["id"],)
+                "UPDATE agents SET education = education + ? WHERE id=?",
+                (gain, pupil["id"]),
             )
         return "授课"
     return "研修"
