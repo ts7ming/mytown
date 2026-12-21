@@ -202,6 +202,51 @@ def rule_govern_decision(me: Dict[str, Any], context: Dict[str, Any]) -> Decisio
     )
 
 
+def rule_plan_decision(me: Dict[str, Any], context: Dict[str, Any]) -> Decision:
+    """默认计划集：按短/中/长期生成可逐步执行的动作序列。"""
+    steps: List[Dict[str, Any]] = []
+    allowed = set(context.get("available_actions") or [])
+    targets = context.get("available_targets") or []
+    per = max(1, int(context.get("steps_per_horizon", 3)))
+    name = str(me.get("name", "居民"))
+
+    def add(horizon: str, action: str, target: Any, text: str, reason: str) -> None:
+        if allowed and action not in allowed:
+            return
+        if len([s for s in steps if s["horizon"] == horizon]) >= per:
+            return
+        steps.append({
+            "horizon": horizon, "action": action,
+            "target": str(target) if target is not None else "",
+            "text": text, "reason": reason,
+        })
+
+    other = targets[0] if targets else None
+    for _ in range(per):
+        add("short", "eat", "", "先吃点东西，保持体力。", "短期目标：避免饥饿。")
+        add("short", "work", context.get("work_location"), "", "短期目标：完成本职工作。")
+        add("short", "hobby", context.get("hobby_location"), "", "短期目标：恢复心情。")
+    for _ in range(per):
+        if other:
+            add("mid", "talk", other["id"], f"{other['name']}，最近过得怎么样？",
+                "中期目标：维护邻里关系。")
+            add("mid", "gift", other["id"], "", "中期目标：用赠礼增进感情。")
+        add("mid", "meet", other["id"] if other else "", "", "中期目标：与邻居约定碰面。")
+    for _ in range(per):
+        add("long", "move", "market", "", "长期目标：多去公共场所活动。")
+        add("long", "work", context.get("work_location"), "", "长期目标：积累财富与技能。")
+        add("long", "meet", other["id"] if other else "", "", "长期目标：建立稳定社交圈。")
+    if not steps:
+        steps.append({
+            "horizon": "short", "action": "idle", "target": "", "text": "",
+            "reason": f"{name} 暂时没有可执行的目标。",
+        })
+    return Decision(
+        "plan", reason=f"为{name}制定短中长期计划，共 {len(steps)} 步。",
+        metadata={"steps": steps, "soul": "rule"},
+    )
+
+
 def rule_dialogue_decision(me: Dict[str, Any], other: Dict[str, Any],
                            context: Dict[str, Any]) -> Decision:
     """默认闲聊：根据关系、心情和当前情境生成一句话。"""
@@ -284,6 +329,10 @@ class Soul(ABC):
         decision = rule_govern_decision(me, context)
         decision.metadata = {**decision.metadata, "soul": self.name}
         return decision
+
+    def plan_decision(self, me: Dict[str, Any], context: Dict[str, Any]) -> Decision:
+        """制定短中长期计划；Ollama 灵魂可覆盖以生成个性化计划集。"""
+        return rule_plan_decision(me, context)
 
     def dialogue_decision(self, me: Dict[str, Any], other: Dict[str, Any],
                           context: Dict[str, Any]) -> Decision:

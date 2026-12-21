@@ -66,6 +66,7 @@ web/                       地图渲染、仪表盘、镇长指令 UI
 - **建设与地图**：`facilities`、`projects`、`build_sites`、`built_roads`、`built_bridges`。
 - **治理**：`world_state`（键值对：`tick`、`season`、`weather`、`gold`、`science`、`governance_order`、`last_expansion_tick` 等）、`event_log`、`profession_requests`。
 - **社交与时间**：`chat_log`（对话/赠礼/邀约记录）、`appointments`（预约时间表）；`agents.is_user` 标记用户化身，`agents.last_social_tick` 控制社交冷却。
+- **行为模式与计划**：`agents.behavior_mode` 取 `user/rule/plan/ollama`；`agent_plans` 保存 Ollama 生成的短/中/长期步骤序列与执行进度。
 
 `world_state` 是全局标量状态；其余实体都是独立表。新增全局状态优先加键，不要新增表。
 
@@ -91,13 +92,14 @@ web/                       地图渲染、仪表盘、镇长指令 UI
 
 1. `tick + 1`
 2. `_process_appointments()`：回应待处理邀约，到点安排双方前往约定地点并写入会面记录
-3. `ClimateSystem.update()`：季节、天气、农田生长、饥饿变化
-4. `ResourceSystem.update()`：再生、枯竭清理、随机刷新
-5. `EconomySystem.update()`：价格、生产系数、事件
-6. `AgentSystem.update()`：遍历居民；用户化身跳过 AI 决策，只推进移动与饥饿
-7. `AnimalSystem.update()`：动物觅食与产出
-8. `PopulationSystem.update()`：婚育、死亡、临时招募（跳过用户化身）
-9. `SnapshotSystem` 在 HTTP 请求时按需生成快照（不每 tick 落库）
+3. `PlanningSystem.update()`：顺序挑选最多 4 名 `plan` 模式居民，由 Ollama 生成短/中/长期计划并落库
+4. `ClimateSystem.update()`：季节、天气、农田生长、饥饿变化
+5. `ResourceSystem.update()`：再生、枯竭清理、随机刷新
+6. `EconomySystem.update()`：价格、生产系数、事件
+7. `AgentSystem.update()`：遍历居民；用户化身跳过 AI 决策，只推进移动与饥饿
+8. `AnimalSystem.update()`：动物觅食与产出
+9. `PopulationSystem.update()`：婚育、死亡、临时招募（跳过用户化身）
+10. `SnapshotSystem` 在 HTTP 请求时按需生成快照（不每 tick 落库）
 
 默认间隔由 `simulation.seconds_per_tick`（15 秒）决定，镇中时间由 `minutes_per_tick`（5 分钟/ tick）与 `start_hour` 换算；CLI 可用 `--interval` 覆盖。
 
@@ -146,6 +148,20 @@ World.start_travel / advance_project / produce / log / remember
 - `behaviors.talk/gift/meet` 读取最近决策的 `text`，写入 `chat_log`、调整关系、设置社交冷却。
 - `World.propose_appointment()` 创建预约；被邀请方下次 tick 用灵魂决策接受或婉拒；到点后双方自动前往约定地点。
 - 用户与居民的对话同时调用 `World.remember()` 写入长期记忆，并进入 `Perception.conversations` 供后续决策使用。
+
+### 4.8 四种行为模式
+
+| 模式 | 灵魂 | 决策方式 |
+| --- | --- | --- |
+| `user` | `UserSoul` | 用户控制，不参与 AI 决策 |
+| `rule` | `RuleSoul` | 纯规则模板 |
+| `plan` | `PlanSoul` | 执行 `agent_plans` 中的短/中/长期步骤，不逐 tick 调用 Ollama |
+| `ollama` | `OllamaSoul` | 每 tick 根据实时状态调用大模型决策 |
+
+- `PlanningSystem` 每 tick 轮询最多 4 名 `plan` 模式居民，调用 `OllamaSoul.plan_decision()` 生成步骤；连接失败时用 `rule_plan_decision()` 回退。
+- `MindSystem.perceive()` 把当前计划步骤注入 `environment["plan"]`，`PlanSoul.decide()` 按步骤返回动作，`MindSystem.execute()` 推进步骤索引。
+- 用户交谈/赠礼/邀约会调用 `World._ollama_on_user_interaction()`，把目标居民立即切换为 `ollama` 模式。
+- 模式可通过 `POST /api/agent/mode` 切换，配置入口为 `mind.modes`。
 
 ## 5. 扩展指南
 

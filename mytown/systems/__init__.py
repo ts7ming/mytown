@@ -2,6 +2,7 @@
 from .core import StaticDataSystem
 from .climate import ClimateSystem
 from .resources import ResourceSystem
+from .planning import PlanningSystem
 from .economy import EconomySystem
 from .mind import MindSystem
 from .agents import AgentSystem
@@ -10,6 +11,7 @@ from .population import PopulationSystem
 from .snapshot import SnapshotSystem
 
 __all__ = [
-    "StaticDataSystem", "ClimateSystem", "ResourceSystem", "EconomySystem", "MindSystem",
-    "AgentSystem", "AnimalSystem", "PopulationSystem", "SnapshotSystem",
+    "StaticDataSystem", "ClimateSystem", "ResourceSystem", "PlanningSystem",
+    "EconomySystem", "MindSystem", "AgentSystem", "AnimalSystem",
+    "PopulationSystem", "SnapshotSystem",
 ]

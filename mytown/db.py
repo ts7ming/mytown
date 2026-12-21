@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS agents (
     temp_until INTEGER NOT NULL DEFAULT 0,
     project_id INTEGER,
     is_user INTEGER NOT NULL DEFAULT 0,
-    last_social_tick INTEGER NOT NULL DEFAULT -999
+    last_social_tick INTEGER NOT NULL DEFAULT -999,
+    behavior_mode TEXT NOT NULL DEFAULT 'rule'
 );
 CREATE TABLE IF NOT EXISTS animals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,6 +248,16 @@ CREATE TABLE IF NOT EXISTS appointments (
     created_tick INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_appointments_due ON appointments(status, tick_due);
+CREATE TABLE IF NOT EXISTS agent_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER NOT NULL,
+    steps TEXT NOT NULL DEFAULT '[]',
+    step_index INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    source TEXT NOT NULL DEFAULT 'rule',
+    created_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_agent_plans_agent ON agent_plans(agent_id, status, id DESC);
 """
 
 AGENT_EXTRA_COLUMNS = (
@@ -267,6 +278,7 @@ AGENT_EXTRA_COLUMNS = (
     ("project_id", "INTEGER"),
     ("is_user", "INTEGER NOT NULL DEFAULT 0"),
     ("last_social_tick", "INTEGER NOT NULL DEFAULT -999"),
+    ("behavior_mode", "TEXT NOT NULL DEFAULT 'rule'"),
 )
 SPATIAL_COLUMNS = (
     ("x", "REAL NOT NULL DEFAULT 10"),

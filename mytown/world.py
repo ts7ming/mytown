@@ -11,7 +11,7 @@ from .db import Database
 from .navigation import decode_path, encode_path
 from .systems import (
     AgentSystem, AnimalSystem, ClimateSystem, EconomySystem, MindSystem,
-    PopulationSystem, ResourceSystem, SnapshotSystem, StaticDataSystem,
+    PlanningSystem, PopulationSystem, ResourceSystem, SnapshotSystem, StaticDataSystem,
 )
 
 
@@ -55,6 +55,7 @@ class World:
         else:
             self._upgrade_state()
         self._seed_user_agent()
+        self._assign_default_modes()
         self.initialized = True
         self.db.commit()
 
@@ -64,6 +65,7 @@ class World:
         self.systems = {
             "climate": ClimateSystem(self),
             "resources": ResourceSystem(self),
+            "planning": PlanningSystem(self),
             "economy": EconomySystem(self),
             "mind": MindSystem(self),
             "agents": AgentSystem(self),
@@ -264,7 +266,7 @@ class World:
         home = self.location("home")
         cursor = self.db.execute(
             "INSERT INTO agents(name,profession,gender,personality,hobby,preference,"
-            "gold,x,y,is_user,task) VALUES(?,?,?,?,?,?,?,?,?,1,?)",
+            "gold,x,y,is_user,task,behavior_mode) VALUES(?,?,?,?,?,?,?,?,?,1,?,'user')",
             (
                 str(config.get("user_name", "你")), "gatherer", "男", "温和", "", "",
                 100.0, home["x"], home["y"], "由你操控",
@@ -436,6 +438,7 @@ class World:
             if not text:
                 return {"ok": False, "message": "说话内容不能为空。"}
             self.add_chat(int(user["id"]), to_id, text, kind="user", log_event=True)
+            self._ollama_on_user_interaction(to_id)
             self.adjust_relation(int(user["id"]), to_id, 2, 1)
             self.mark_social(int(user["id"]))
             return {"ok": True, "message": f"已对 {self.agent_name(to_id)} 说：{text}"}
@@ -450,14 +453,155 @@ class World:
             self.adjust_relation(int(user["id"]), to_id, 3 * qty, 2 * qty)
             self.add_chat(int(user["id"]), to_id,
                           f"送给你 {self.label(item)} x{qty}。", kind="gift", log_event=True)
+            self._ollama_on_user_interaction(to_id)
             return {"ok": True, "message": f"已赠送 {self.label(item)} x{qty}"}
         if action == "appoint":
             to_id = int(payload.get("to_agent_id") or 0)
             lead = int(payload.get("lead_ticks") or self.registry.social.get("appointment_lead_ticks", 6))
             place = str(payload.get("target") or self.registry.social.get("appointment_place", "market"))
+            self._ollama_on_user_interaction(to_id)
             return self.propose_appointment(int(user["id"]), to_id, self.tick() + lead, place,
                                             str(payload.get("label") or ""))
         return {"ok": True, "message": "你选择了闲适。"}
+
+    # ---------- 行为模式与计划 ----------
+    def _assign_default_modes(self) -> None:
+        """为初始居民分配四种行为模式：用户、规则、计划集、实时 Ollama。"""
+        config = self.registry.mind.get("modes", {})
+        plan_count = max(0, int(config.get("plan_count", 8)))
+        mayor = self.mayor()
+        residents = [
+            row for row in self.db.query("SELECT * FROM agents WHERE alive=1 ORDER BY id")
+            if not row["is_user"]
+        ]
+        assigned = 0
+        for agent in residents:
+            current = str(agent["behavior_mode"] or "rule")
+            if current != "rule":
+                continue
+            if mayor and int(agent["id"]) == int(mayor["id"]) \
+                    and self.registry.mind.get("mayor_soul_enabled", True):
+                mode = "ollama"
+            elif assigned < plan_count:
+                mode = "plan"
+                assigned += 1
+            else:
+                mode = "rule"
+            self.db.execute(
+                "UPDATE agents SET behavior_mode=? WHERE id=?", (mode, agent["id"])
+            )
+
+    def set_agent_mode(self, agent_id: int, mode: str) -> bool:
+        mode = str(mode)
+        if mode not in ("user", "rule", "plan", "ollama"):
+            return False
+        agent = self.db.one("SELECT * FROM agents WHERE id=?", (agent_id,))
+        if not agent:
+            return False
+        if agent["is_user"] and mode != "user":
+            return False
+        self.db.execute(
+            "UPDATE agents SET behavior_mode=? WHERE id=?", (mode, agent_id)
+        )
+        self.mind.apply_mode(int(agent_id), mode)
+        self.mind.config.setdefault("agent_souls", {})[str(agent_id)] = mode
+        self.log("心智", "模式切换", f"{agent['name']} 切换为 {mode} 模式。")
+        return True
+
+    def _ollama_on_user_interaction(self, agent_id: Any) -> None:
+        if not agent_id:
+            return
+        modes = self.registry.mind.get("modes", {})
+        if not modes.get("ollama_on_user_interaction", True):
+            return
+        agent = self.db.one("SELECT * FROM agents WHERE id=? AND alive=1", (agent_id,))
+        if agent and not agent["is_user"] and agent["behavior_mode"] != "ollama":
+            self.set_agent_mode(int(agent_id), "ollama")
+
+    def current_plan(self, agent_id: int) -> Optional[Dict[str, Any]]:
+        row = self.db.one(
+            "SELECT * FROM agent_plans WHERE agent_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (agent_id,)
+        )
+        if not row:
+            return None
+        try:
+            steps = json.loads(row["steps"] or "[]")
+        except (TypeError, ValueError):
+            steps = []
+        return {**row, "steps": steps}
+
+    def plan_step(self, agent_id: int) -> Optional[Dict[str, Any]]:
+        plan = self.current_plan(agent_id)
+        if not plan:
+            return None
+        index = int(plan["step_index"] or 0)
+        steps = plan["steps"]
+        if index >= len(steps):
+            return None
+        step = dict(steps[index])
+        step.update({"plan_id": plan["id"], "step_index": index})
+        return step
+
+    def set_agent_plan(self, agent_id: int, steps: list, source: str = "rule") -> None:
+        clean = []
+        for item in steps:
+            if not isinstance(item, dict):
+                continue
+            clean.append({
+                "horizon": str(item.get("horizon") or "short")[:12],
+                "action": str(item.get("action") or "").strip().lower(),
+                "target": str(item.get("target") or "").strip()[:40],
+                "text": str(item.get("text") or "").strip()[:240],
+                "reason": str(item.get("reason") or "").strip()[:160],
+            })
+        self.db.execute(
+            "UPDATE agent_plans SET status='done' WHERE agent_id=? AND status='active'",
+            (agent_id,),
+        )
+        self.db.execute(
+            "INSERT INTO agent_plans(agent_id,steps,step_index,status,source,created_tick) "
+            "VALUES(?,?,0,'active',?,?)",
+            (agent_id, json.dumps(clean, ensure_ascii=False, separators=(",", ":")),
+             source, self.tick()),
+        )
+
+    def advance_plan(self, agent_id: int) -> None:
+        plan = self.current_plan(agent_id)
+        if not plan:
+            return
+        index = int(plan["step_index"] or 0) + 1
+        if index >= len(plan["steps"]):
+            self.db.execute(
+                "UPDATE agent_plans SET step_index=?,status='done' WHERE id=?",
+                (index, plan["id"]),
+            )
+        else:
+            self.db.execute(
+                "UPDATE agent_plans SET step_index=? WHERE id=?", (index, plan["id"])
+            )
+
+    def plan_context(self, agent: Any) -> Dict[str, Any]:
+        mind = self.mind
+        modes = self.registry.mind.get("modes", {})
+        nearby = mind._nearby_agents(agent)
+        definition = self.registry.professions.get(agent["profession"])
+        hobby = self.registry.hobbies.get(agent["hobby"])
+        return {
+            "steps_per_horizon": int(modes.get("plan_steps_per_horizon", 3)),
+            "available_actions": [a.key for a in mind.available_actions(agent, {"arrived": True})],
+            "available_targets": [
+                {"id": other["id"], "name": other["name"], "relation": other["relation"]}
+                for other in nearby[:6]
+            ],
+            "work_location": definition.work_location if definition else None,
+            "hobby_location": hobby.location if hobby else None,
+            "game_time": self.game_time()["label"],
+            "governance_order": self.governance_order(),
+            "inventory": self.inventory(int(agent["id"])),
+            "memories": self.relevant_memories(int(agent["id"]), 5),
+            "relationships": mind._relationships(agent),
+        }
 
     # ---------- 通用工具 ----------
     def tick(self) -> int:
@@ -1842,6 +1986,7 @@ class World:
             self.initialize()
         self.set_world_value("tick", str(self.tick() + 1))
         self._process_appointments()
+        self.systems["planning"].update()
         self.systems["climate"].update()
         self.systems["resources"].update()
         self.systems["economy"].update()

@@ -87,6 +87,13 @@ class WorldApp:
                 int(payload.get("appointment_id") or 0), bool(payload.get("accept"))
             )
 
+    def set_agent_mode(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self.lock:
+            ok = self.world.set_agent_mode(
+                int(payload.get("agent_id") or 0), str(payload.get("mode", ""))
+            )
+            return {"ok": ok, "message": "模式已更新" if ok else "模式无效或居民不存在"}
+
     def model_health(self) -> Dict[str, Any]:
         """探测 Ollama 服务健康状态与可用模型，供后台面板展示。"""
         config = self.world.registry.mind.get("ollama", {})
@@ -216,6 +223,13 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", 0))
                 payload = json.loads(self.rfile.read(length) or b"{}")
                 self._json(self.app.respond_appointment(payload))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
+        elif path == "/api/agent/mode":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                self._json(self.app.set_agent_mode(payload))
             except (TypeError, ValueError):
                 self._json({"ok": False, "message": "请求格式无效"}, 400)
         else:

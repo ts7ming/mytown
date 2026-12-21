@@ -66,6 +66,7 @@ python run.py --cli --ticks 300 --quiet
 - `POST /api/order`：镇长发布建设指令。开荒：`{"kind":"reclaim","x":30,"y":14,"place_kind":"field"}`；修桥：`{"kind":"bridge","x":24,"y":17}`。返回 `{"ok":true,"message":"...","project_id":1}`
 - `POST /api/user/action`：用户化身行动。交谈：`{"action":"talk","to_agent_id":2,"text":"你好"}`；赠礼：`{"action":"gift","to_agent_id":2,"item":"food","qty":1}`；邀约：`{"action":"appoint","to_agent_id":2,"target":"market"}`；移动：`{"action":"move","target":"home"}`
 - `POST /api/user/appoint`：回应居民邀约，`{"appointment_id":1,"accept":true}`
+- `POST /api/agent/mode`：切换居民行为模式，`{"agent_id":2,"mode":"plan"}`（可选 `user/rule/plan/ollama`）
 
 ## 接入本地 Ollama
 
@@ -123,6 +124,9 @@ python run.py --cli --ticks 300 --quiet
 - 娱乐场所、设备消耗与情绪反馈
 - 季节、天气、资源再生与市场价格波动
 - 默认 15 秒一个 tick、每 tick 对应镇中 5 分钟，便于和居民约定时间；可用 `--interval` 或 `simulation.seconds_per_tick` 调整
+- 四种行为模式：`user`（用户控制）、`rule`（基础规则灵魂）、`plan`（Ollama 生成的短/中/长期计划集，逐步执行）、`ollama`（按实时状态决策）
+- 每 tick 顺序挑选最多 4 名 `plan` 模式居民，由 Ollama 制定短/中/长期计划；无法连接 Ollama 时自动回退到规则计划
+- 用户向居民交谈/赠礼/邀约时，该居民立即切换为 `ollama` 模式
 - 用户化身：与其他居民相同的像素角色（红圈标记），点击地图空地即可移动；点击居民会暂停时间并弹出菜单，可交谈、赠礼、邀约或走近
 - 居民之间可自主交谈、赠礼、邀约；Ollama 灵魂可生成个性化台词，规则灵魂使用自然语言模板
 - 人物感知、可执行操作、长期记忆（默认 60 条记忆 / 16 条相关记忆 / 8 条最近对话）与可插拔灵魂接口

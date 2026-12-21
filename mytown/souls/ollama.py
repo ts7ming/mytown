@@ -350,6 +350,62 @@ class OllamaSoul(Soul):
                 super().dialogue_decision(me, other, context), str(exc)
             )
 
+    def plan_decision(self, me: Dict[str, Any], context: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._social_disabled_until:
+            return self._social_fallback(
+                super().plan_decision(me, context), "Ollama 计划冷却中"
+            )
+        per = max(1, int(context.get("steps_per_horizon", 3)))
+        allowed = list(context.get("available_actions") or [])
+        targets = list(context.get("available_targets") or [])
+        prompt = (
+            "你是小镇居民，请根据自己的状态、关系与镇务制定短中长期行动步骤。\n"
+            f"每个阶段最多 {per} 步，总共不超过 {per * 3} 步。\n"
+            "只输出合法 JSON：{\"steps\": ["
+            "{\"horizon\":\"short/mid/long\",\"action\":\"动作key\","
+            "\"target\":\"地点key或附近居民数字id\",\"text\":\"要说的话\","
+            "\"reason\":\"简短原因\"}]}。\n"
+            f"action 必须从这些 key 中选：{json.dumps(allowed, ensure_ascii=False)}。\n"
+            f"附近可交谈对象：{json.dumps(targets, ensure_ascii=False)}。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"情境：{json.dumps(context, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "plan")
+            raw = result.get("steps") or []
+            if isinstance(raw, dict):
+                raw = [
+                    {**item, "horizon": horizon}
+                    for horizon, items in raw.items() for item in (items or [])
+                ]
+            steps = []
+            for item in raw:
+                if not isinstance(item, dict):
+                    continue
+                action = str(item.get("action") or "").strip().lower()
+                if allowed and action not in allowed:
+                    continue
+                steps.append({
+                    "horizon": str(item.get("horizon") or "short").strip()[:12],
+                    "action": action,
+                    "target": str(item.get("target") or "").strip()[:40],
+                    "text": str(item.get("text") or "").strip()[:240],
+                    "reason": str(item.get("reason") or "").strip()[:160],
+                })
+            if not steps:
+                raise ValueError("模型没有给出有效计划步骤")
+            return Decision(
+                "plan", reason=f"Ollama 制定 {len(steps)} 步计划。",
+                metadata={
+                    "steps": steps[:per * 3], "model": self.model, "ollama": True,
+                    "thinking": result["thinking"],
+                },
+            )
+        except Exception as exc:
+            self._social_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(super().plan_decision(me, context), str(exc))
+
     def appointment_decision(self, me: Dict[str, Any], other: Dict[str, Any],
                              context: Dict[str, Any]) -> Decision:
         tick = int(me.get("tick", 0))

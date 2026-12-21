@@ -1,6 +1,7 @@
 """快照系统：把世界状态整理为前端所需的统一数据结构。"""
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List
 
 from .core import System
@@ -21,7 +22,7 @@ class SnapshotSystem(System):
             "SELECT id,name,profession,gender,spouse_id,parent_id,education,skill,"
             "personality,hobby,preference,mood,hunger,gold,house_id,task,alive,age,x,y,"
             "target_x,target_y,travel_ticks,travel_path,travel_index,"
-            "former_profession,temporary,temp_until,is_user FROM agents ORDER BY id"
+            "former_profession,temporary,temp_until,is_user,behavior_mode FROM agents ORDER BY id"
         )
         for agent in agents:
             agent["travel_path"] = decode_path(agent["travel_path"])
@@ -52,6 +53,7 @@ class SnapshotSystem(System):
                 definition.color if definition else "#656d76"
             )
             agent["is_user"] = bool(agent["is_user"])
+            agent["behavior_mode"] = agent["behavior_mode"] or "rule"
             agent["role_label"] = "你（化身）" if agent["is_user"] else agent["role_label"]
             hobby = registry.hobbies.get(agent["hobby"])
             agent["hobby_label"] = hobby.label if hobby else agent["hobby"]
@@ -187,6 +189,16 @@ class SnapshotSystem(System):
             "appointments": self._rows(
                 "SELECT * FROM appointments ORDER BY tick_due DESC,id DESC LIMIT 30"
             ),
+            "plans": [
+                {
+                    **row,
+                    "steps": json.loads(row["steps"] or "[]"),
+                    "agent_name": world.agent_name(row["agent_id"]),
+                }
+                for row in self._rows(
+                    "SELECT * FROM agent_plans WHERE status='active' ORDER BY agent_id,id DESC"
+                )
+            ],
             "season": world.world_value("season") or "-",
             "weather": world.world_value("weather") or "-",
             "gold": round(world.gold(), 2),

@@ -5,7 +5,7 @@ function renderPeople(s) {
     return `
     <div class="person-card" data-focus-x="${a.x}" data-focus-y="${a.y}" data-focus-name="${esc(a.name)}" data-focus-desc="${esc(a.bio)}" data-focus-tag="${esc(a.role_label)} · ${esc(a.task)}">
       <span class="name font-person" style="color:${a.color}">${esc(a.name)}</span>
-      <span class="meta">${esc(a.role_label)} · ${a.gender} · ${a.age}岁 · ${esc(a.mind?.soul || 'rule')}</span>
+      <span class="meta">${esc(a.role_label)} · ${a.gender} · ${a.age}岁 · ${esc(a.behavior_mode || a.mind?.soul || 'rule')}</span>
       <div class="line">性格 ${esc(a.personality)} · 爱好 ${esc(a.hobby_label)} · 偏好 ${esc(a.preference_label)}</div>
       <div class="line">技能 ${a.skill} · 教育 ${a.education} · 配偶 ${esc(a.spouse_name)} · 子女 ${a.children.length}</div>
       <div class="line">私财 ${Number(a.gold).toFixed(0)} 金 · 住所 ${esc(a.house_label)} · 背包 ${bag}</div>
@@ -159,9 +159,17 @@ function renderDashboard(s) {
       p.created_tick,
     ]));
 
-  renderTable($('agents'), ['姓名', '职业', '性别', '年龄', '技能', '教育', '金币', '住所', '饥饿', '行动'],
+  renderTable($('plans'), ['居民', '阶段', '步骤', '进度', '来源', '生成于'],
+    (s.plans || []).map(p => [
+      esc(p.agent_name), esc(p.steps?.[Math.min(p.step_index, p.steps.length - 1)]?.horizon || '-'),
+      p.steps?.length || 0, `${p.step_index}/${p.steps?.length || 0}`,
+      esc(p.source), '#' + p.created_tick,
+    ]));
+
+  renderTable($('agents'), ['姓名', '职业', '模式', '性别', '年龄', '技能', '教育', '金币', '住所', '饥饿', '行动'],
     s.agents.map(a => [
-      esc(a.name), esc(a.role_label), a.gender, a.age, a.skill, a.education,
+      esc(a.name), esc(a.role_label), esc(a.behavior_mode || 'rule'),
+      a.gender, a.age, a.skill, a.education,
       Number(a.gold).toFixed(0), esc(a.house_label), hungerCell(a.hunger),
       a.alive ? esc(a.task) : { html: `<span class="dead">${esc(a.task)}</span>` }
     ]));

@@ -103,6 +103,13 @@
     "memory_max_items": 16,
     "memory_scan_limit": 300,
     "conversation_max_items": 8,
+    "modes": {
+      "plan_count": 8,
+      "plan_batch_size": 4,
+      "plan_interval_ticks": 1,
+      "plan_steps_per_horizon": 3,
+      "ollama_on_user_interaction": true
+    },
     "ollama": {
       "base_url": "http://127.0.0.1:11434",
       "model": "qwen2.5:7b",

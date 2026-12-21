@@ -73,6 +73,8 @@ class MindSystem(System):
         agent_id = int(agent["id"])
         if "is_user" in agent.keys() and agent["is_user"]:
             return "user"
+        if "behavior_mode" in agent.keys() and agent["behavior_mode"]:
+            return str(agent["behavior_mode"])
         overrides = self.config.get("agent_souls", {})
         if str(agent_id) in overrides:
             return str(overrides[str(agent_id)])
@@ -102,16 +104,19 @@ class MindSystem(System):
             self.souls[agent_id] = build_soul(name, **self._soul_options(name, agent_id))
         return self.souls[agent_id]
 
-    def set_soul(self, agent_id: int, name: str) -> str:
-        agent_id = int(agent_id)
+    def apply_mode(self, agent_id: int, name: str) -> None:
+        """重建指定居民的灵魂实例，保留已有记忆。"""
         old = self.souls.get(agent_id)
         soul = build_soul(name, **self._soul_options(name, agent_id))
         if old is not None:
             soul.memory = list(old.memory)[-soul.memory_size:] if soul.memory_size else []
         self.souls[agent_id] = soul
+
+    def set_soul(self, agent_id: int, name: str) -> str:
+        agent_id = int(agent_id)
+        self.world.set_agent_mode(agent_id, name)
         self._manual_souls.add(agent_id)
-        self.config.setdefault("agent_souls", {})[str(agent_id)] = soul.name
-        return soul.name
+        return name
 
     def set_all_souls(self, name: str) -> int:
         """批量切换所有居民灵魂，并清除个人覆盖。"""
@@ -120,6 +125,9 @@ class MindSystem(System):
         self.config["agent_souls"] = {}
         self.config["mayor_soul"] = name
         self.config["mayor_soul_enabled"] = name == "ollama"
+        self.world.db.execute(
+            "UPDATE agents SET behavior_mode=? WHERE is_user=0", (name,)
+        )
         count = 0
         for agent_id, old in list(self.souls.items()):
             soul = build_soul(name, **self._soul_options(name, agent_id))
@@ -316,6 +324,7 @@ class MindSystem(System):
             }
             for other in nearby
         ]
+        plan = world.plan_step(agent_id) if agent["behavior_mode"] == "plan" else None
 
         world.visit_place(agent_id, location["key"])
         for other in nearby:
@@ -427,6 +436,7 @@ class MindSystem(System):
             "available_targets": available_targets,
             "conversations": conversations,
             "appointments": appointments,
+            "plan": plan,
         }
 
         actions = self.available_actions(agent, context)
@@ -581,6 +591,9 @@ class MindSystem(System):
                 context: Dict[str, Any]) -> Tuple[str, float]:
         hunger = float(context.get("hunger", agent["hunger"]))
         world = self.world
+
+        if agent["behavior_mode"] == "plan" and (decision.metadata or {}).get("plan_step") is not None:
+            world.advance_plan(int(agent["id"]))
 
         if decision.action == "eat":
             food = context.get("food")

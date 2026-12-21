@@ -28,7 +28,7 @@ class StaticDataSystem(System):
         "houses", "inventory", "household_storage", "agent_relations",
         "place_familiarity", "agent_memories", "agent_traits",
         "facilities", "projects", "built_roads", "built_bridges", "build_sites",
-        "profession_requests", "chat_log", "appointments",
+        "profession_requests", "chat_log", "appointments", "agent_plans",
     )
 
     def reset(self) -> None:
