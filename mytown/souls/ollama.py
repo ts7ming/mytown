@@ -35,6 +35,7 @@ class OllamaSoul(Soul):
             self.fallback_name = "rule"
         self._disabled_until = 0
         self._marriage_disabled_until = 0
+        self._social_disabled_until = 0
         self._marriage_cooldown_ticks = max(1, int(config.get("marriage_cooldown_ticks", 20))) \
             if config else 20
 
@@ -84,9 +85,12 @@ class OllamaSoul(Soul):
         header = (
             "你是小镇居民，以生存（获得食物、避免饥饿）和繁衍（维持家庭、积累资源、择偶育儿）为目标，"
             "并听从镇长发布的全镇指令。\n"
-            "只输出合法 JSON，不要解释，不要 Markdown。字段：action、target、reason、confidence。\n"
+            "只输出合法 JSON，不要解释，不要 Markdown。字段：action、target、reason、confidence，"
+            "社交时可附带 text（要说的话）与 place（邀约地点）。\n"
             "action 必须严格来自可选操作 key；不需要 target 时填空字符串。\n"
-            "提示中包含与某人的关系史、地点熟悉度与重大事件记忆，请优先考虑自身资源与长期关系。\n"
+            "target 可以是地点 key，也可以是可选交谈对象的数字 id；请选择附近的人。\n"
+            "提示中包含与某人的关系史、最近对话、约定、地点熟悉度与重大事件记忆，"
+            "请优先考虑自身资源与长期关系，并让对话自然延续。\n"
         )
         if (any(item["key"] == "build" for item in perception.available_actions)
                 and perception.environment.get("project")):
@@ -150,12 +154,19 @@ class OllamaSoul(Soul):
         target = None if target in (None, "", "null") else str(target).strip()
         if target:
             valid_targets = {item["key"] for item in perception.nearby_locations}
+            valid_targets.update(str(item["id"]) for item in perception.available_targets)
             for key in ("work_location", "hobby_location"):
                 value = perception.environment.get(key)
                 if value:
                     valid_targets.add(str(value))
             if target not in valid_targets:
                 target = None
+
+        metadata: Dict[str, Any] = {"model": self.model, "ollama": True}
+        if str(data.get("text") or "").strip():
+            metadata["text"] = str(data["text"]).strip()[:240]
+        if str(data.get("place") or "").strip():
+            metadata["place"] = str(data["place"]).strip()[:40]
 
         reason = str(data.get("reason", ""))[:160] or "模型未说明原因"
         try:
@@ -168,7 +179,7 @@ class OllamaSoul(Soul):
             target=target,
             reason=reason,
             confidence=confidence,
-            metadata={"model": self.model, "ollama": True},
+            metadata=metadata,
         )
 
     def decide(self, perception: Perception) -> Decision:
@@ -306,3 +317,65 @@ class OllamaSoul(Soul):
         except Exception as exc:
             self._marriage_disabled_until = tick + self._marriage_cooldown_ticks
             return self._social_fallback(super().govern_decision(me, context), str(exc))
+
+    def dialogue_decision(self, me: Dict[str, Any], other: Dict[str, Any],
+                          context: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._social_disabled_until:
+            return self._social_fallback(
+                super().dialogue_decision(me, other, context), "Ollama 对话冷却中"
+            )
+        prompt = (
+            "你是小镇居民，正在和对方闲聊。说一句自然、简短、符合你性格的话。\n"
+            "只输出合法 JSON：{\"text\": \"你说的话\", \"reason\": \"简短原因\", "
+            "\"confidence\": 0到1}。\n"
+            "请结合双方关系、心情、最近对话和当前情境，让对话有延续感。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"对方：{json.dumps(other, ensure_ascii=False)}\n"
+            f"情境：{json.dumps(context, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "dialogue")
+            text = str(result.get("text") or "").strip()[:240]
+            if not text:
+                raise ValueError("模型没有给出对话内容")
+            return Decision(
+                "talk", target=str(other.get("id", "")), reason=result["reason"],
+                metadata={"text": text, "model": self.model, "ollama": True,
+                          "thinking": result["thinking"]},
+            )
+        except Exception as exc:
+            self._social_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(
+                super().dialogue_decision(me, other, context), str(exc)
+            )
+
+    def appointment_decision(self, me: Dict[str, Any], other: Dict[str, Any],
+                             context: Dict[str, Any]) -> Decision:
+        tick = int(me.get("tick", 0))
+        if tick < self._social_disabled_until:
+            return self._social_fallback(
+                super().appointment_decision(me, other, context), "Ollama 邀约冷却中"
+            )
+        prompt = (
+            "你是小镇居民，对方邀请你之后在某个场所见面。\n"
+            "只输出合法 JSON：{\"accept\": true 或 false, \"text\": \"你的回复\", "
+            "\"reason\": \"简短原因\", \"confidence\": 0到1}。\n"
+            f"你：{json.dumps(me, ensure_ascii=False)}\n"
+            f"对方：{json.dumps(other, ensure_ascii=False)}\n"
+            f"邀约：{json.dumps(context, ensure_ascii=False)}\n"
+        )
+        try:
+            result = self._social_call(prompt, tick, "appointment")
+            text = str(result.get("text") or "").strip()[:240]
+            return Decision(
+                "meet" if result["accept"] else "decline",
+                target=str(other.get("id", "")), reason=result["reason"],
+                metadata={"text": text, "model": self.model, "ollama": True,
+                          "thinking": result["thinking"]},
+            )
+        except Exception as exc:
+            self._social_disabled_until = tick + self._marriage_cooldown_ticks
+            return self._social_fallback(
+                super().appointment_decision(me, other, context), str(exc)
+            )

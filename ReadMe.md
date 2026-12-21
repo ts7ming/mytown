@@ -29,7 +29,7 @@ python run.py --cli --ticks 300 --quiet
 
 所有世界规则都在 `config/` 中：
 
-- `world.json`：地形种子与阈值、镇区场所坐标、河流与道路、开荒/修桥造价、资源刷新规则、气候、市场、人口与 Ollama 灵魂规则
+- `world.json`：tick 与现实/镇中时间映射、地形种子与阈值、镇区场所坐标、河流与道路、开荒/修桥造价、社交冷却、资源刷新规则、气候、市场、人口与 Ollama 灵魂规则
 - `items.json`：元素、物品、工具配方与元素配方
 - `professions.json`：职业、性格、爱好、偏好与姓名池
 - `creatures.json`：动物定义与初始动物
@@ -64,6 +64,8 @@ python run.py --cli --ticks 300 --quiet
 - `POST /api/soul`：切换某个居民的灵魂，JSON 体为 `{"agent_id": 1, "soul": "rule"}`
 - `POST /api/model`：切换 Ollama 模型，JSON 体为 `{"model": "deepseek-r1:1.5b"}`
 - `POST /api/order`：镇长发布建设指令。开荒：`{"kind":"reclaim","x":30,"y":14,"place_kind":"field"}`；修桥：`{"kind":"bridge","x":24,"y":17}`。返回 `{"ok":true,"message":"...","project_id":1}`
+- `POST /api/user/action`：用户化身行动。交谈：`{"action":"talk","to_agent_id":2,"text":"你好"}`；赠礼：`{"action":"gift","to_agent_id":2,"item":"food","qty":1}`；邀约：`{"action":"appoint","to_agent_id":2,"target":"market"}`；移动：`{"action":"move","target":"home"}`
+- `POST /api/user/appoint`：回应居民邀约，`{"appointment_id":1,"accept":true}`
 
 ## 接入本地 Ollama
 
@@ -120,7 +122,10 @@ python run.py --cli --ticks 300 --quiet
 - 心情、生存/繁衍目标驱动与爱好恢复（已移除轮休）
 - 娱乐场所、设备消耗与情绪反馈
 - 季节、天气、资源再生与市场价格波动
-- 人物感知、可执行操作、近期记忆与可插拔灵魂接口
+- 默认 15 秒一个 tick、每 tick 对应镇中 5 分钟，便于和居民约定时间；可用 `--interval` 或 `simulation.seconds_per_tick` 调整
+- 用户化身：与其他居民相同的像素角色（红圈标记），点击地图空地即可移动；点击居民会暂停时间并弹出菜单，可交谈、赠礼、邀约或走近
+- 居民之间可自主交谈、赠礼、邀约；Ollama 灵魂可生成个性化台词，规则灵魂使用自然语言模板
+- 人物感知、可执行操作、长期记忆（默认 60 条记忆 / 16 条相关记忆 / 8 条最近对话）与可插拔灵魂接口
 - 程序化随机地形：平地、森林、岩石与湖泊由种子确定性生成，地图向外无限延伸，可自由拖拽探索
 - 河流向地图两端自然延伸；桥梁与道路可在运行时扩建，并立即纳入 A* 寻路
 - 镇长可在地图工具栏选择场所类型并点击空地发布开荒令，也可在河道附近发布修桥令；地图上的金色「桥」标记是推荐桥位

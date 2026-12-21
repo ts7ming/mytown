@@ -2,5 +2,9 @@
 from ..cognition import Soul, build_soul, register_soul, soul_names
 from .rule import RuleSoul
 from .ollama import OllamaSoul
+from .user import UserSoul
 
-__all__ = ["Soul", "RuleSoul", "OllamaSoul", "build_soul", "register_soul", "soul_names"]
+__all__ = [
+    "Soul", "RuleSoul", "OllamaSoul", "UserSoul",
+    "build_soul", "register_soul", "soul_names",
+]

@@ -54,6 +54,7 @@ class World:
             self._seed_state()
         else:
             self._upgrade_state()
+        self._seed_user_agent()
         self.initialized = True
         self.db.commit()
 
@@ -241,6 +242,222 @@ class World:
                 "INSERT INTO plots(grow_need) VALUES(?)", (int(registry.rules["seed_growth_ticks"]),)
             )
         self.systems["resources"].seed_initial()
+
+    # ---------- 时间、化身与社交 ----------
+    def game_time(self) -> Dict[str, Any]:
+        """把 tick 映射为可读的小镇时钟，便于居民之间约定时间。"""
+        sim = self.registry.simulation
+        minutes_per_tick = max(1, int(sim.get("minutes_per_tick", 5)))
+        start_hour = int(sim.get("start_hour", 8))
+        total = start_hour * 60 + self.tick() * minutes_per_tick
+        day, within_day = divmod(total, 1440)
+        hour, minute = divmod(within_day, 60)
+        return {
+            "day": day + 1, "hour": hour, "minute": minute,
+            "label": f"第{day + 1}天 {hour:02d}:{minute:02d}",
+        }
+
+    def _seed_user_agent(self) -> None:
+        if self.db.scalar("SELECT COUNT(*) FROM agents WHERE is_user=1"):
+            return
+        config = self.registry.simulation
+        home = self.location("home")
+        cursor = self.db.execute(
+            "INSERT INTO agents(name,profession,gender,personality,hobby,preference,"
+            "gold,x,y,is_user,task) VALUES(?,?,?,?,?,?,?,?,?,1,?)",
+            (
+                str(config.get("user_name", "你")), "gatherer", "男", "温和", "", "",
+                100.0, home["x"], home["y"], "由你操控",
+            ),
+        )
+        agent_id = int(cursor.lastrowid)
+        self.assign_house(agent_id)
+        self.inv_add(agent_id, "food", 5)
+        self.log("化身", "登场", f"{config.get('user_name', '你')}来到了小镇。")
+
+    def user_agent(self) -> Optional[Any]:
+        return self.db.one("SELECT * FROM agents WHERE is_user=1 AND alive=1 LIMIT 1")
+
+    def agent_name(self, agent_id: Any) -> str:
+        row = self.db.one("SELECT name FROM agents WHERE id=?", (agent_id,))
+        return row["name"] if row else f"居民{agent_id}"
+
+    def add_chat(self, speaker_id: Optional[int], listener_id: Optional[int],
+                 text: str, kind: str = "talk", metadata: Optional[Dict[str, Any]] = None,
+                 log_event: bool = False) -> int:
+        content = str(text or "").strip()[:int(self.registry.social.get("dialogue_max_chars", 240))]
+        cursor = self.db.execute(
+            "INSERT INTO chat_log(tick,speaker_id,listener_id,speaker_name,listener_name,"
+            "text,kind,metadata) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                self.tick(), speaker_id, listener_id,
+                self.agent_name(speaker_id) if speaker_id else "",
+                self.agent_name(listener_id) if listener_id else "",
+                content, kind,
+                json.dumps(metadata or {}, ensure_ascii=False, separators=(",", ":")),
+            ),
+        )
+        for agent_id, other_id in ((speaker_id, listener_id), (listener_id, speaker_id)):
+            if not agent_id:
+                continue
+            agent = self.db.one("SELECT is_user FROM agents WHERE id=?", (agent_id,))
+            if not agent or agent["is_user"]:
+                continue
+            other = self.agent_name(other_id) if other_id else "镇上"
+            self.remember(int(agent_id), "chat", other, f"{other}说：{content}", 3)
+        if log_event:
+            self.log("交流", kind, f"{self.agent_name(speaker_id)} → "
+                     f"{self.agent_name(listener_id)}：{content}")
+        return int(cursor.lastrowid)
+
+    def chat_for(self, agent_id: int, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        cap = limit or int(self.registry.simulation.get("chat_history_limit", 40))
+        rows = self._chat_rows(
+            "SELECT * FROM chat_log WHERE speaker_id=? OR listener_id=? "
+            "ORDER BY tick DESC,id DESC LIMIT ?", (agent_id, agent_id, cap)
+        )
+        rows.reverse()
+        return rows
+
+    def recent_chat(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        cap = limit or int(self.registry.simulation.get("chat_history_limit", 40))
+        return self._chat_rows(
+            "SELECT * FROM chat_log ORDER BY tick DESC,id DESC LIMIT ?", (cap,)
+        )
+
+    def _chat_rows(self, sql: str, params: tuple) -> List[Dict[str, Any]]:
+        result = []
+        for row in self.db.query(sql, params):
+            item = dict(row)
+            try:
+                item["metadata"] = json.loads(item.get("metadata") or "{}")
+            except (TypeError, ValueError):
+                item["metadata"] = {}
+            result.append(item)
+        return result
+
+    def social_ready(self, agent: Any, kind: str) -> bool:
+        key = {"talk": "talk_cooldown_ticks", "gift": "gift_cooldown_ticks",
+               "meet": "meet_cooldown_ticks"}.get(kind, "talk_cooldown_ticks")
+        cooldown = int(self.registry.social.get(key, 6))
+        last = int(agent["last_social_tick"] if "last_social_tick" in agent.keys() else -999)
+        return self.tick() - last >= cooldown
+
+    def mark_social(self, agent_id: int) -> None:
+        self.db.execute("UPDATE agents SET last_social_tick=? WHERE id=?", (self.tick(), agent_id))
+
+    def propose_appointment(self, proposer_id: int, invitee_id: int, tick_due: int,
+                            place_key: str, label: str = "") -> Dict[str, Any]:
+        if not self.db.one("SELECT id FROM agents WHERE id=? AND alive=1", (invitee_id,)):
+            return {"ok": False, "message": "邀约对象不存在或已不在世。"}
+        place = self.location(place_key)
+        due = max(self.tick() + 1, int(tick_due))
+        cursor = self.db.execute(
+            "INSERT INTO appointments(proposer_id,invitee_id,tick_due,place_key,label,created_tick) "
+            "VALUES(?,?,?,?,?,?)",
+            (proposer_id, invitee_id, due, place["key"], label or place["label"], self.tick()),
+        )
+        self.add_chat(
+            proposer_id, invitee_id,
+            f"约你在{self.game_time()['label']}之后到{place['label']}见面。",
+            kind="appointment", log_event=True,
+        )
+        return {
+            "ok": True, "message": f"已邀约 {self.agent_name(invitee_id)} 前往{place['label']}",
+            "appointment_id": int(cursor.lastrowid), "tick_due": due,
+        }
+
+    def respond_appointment(self, appointment_id: int, accept: bool) -> Dict[str, Any]:
+        row = self.db.one("SELECT * FROM appointments WHERE id=?", (appointment_id,))
+        if not row or row["status"] != "pending":
+            return {"ok": False, "message": "邀约不存在或已处理。"}
+        status = "accepted" if accept else "declined"
+        self.db.execute("UPDATE appointments SET status=? WHERE id=?", (status, appointment_id))
+        self.add_chat(
+            row["invitee_id"], row["proposer_id"],
+            "好，到时候见。" if accept else "抱歉，这次去不了。",
+            kind="appointment", log_event=True,
+        )
+        return {"ok": True, "message": "已接受邀约" if accept else "已婉拒邀约"}
+
+    def _process_appointments(self) -> None:
+        for pending in self.db.query(
+            "SELECT * FROM appointments WHERE status='pending' AND created_tick<? ORDER BY id",
+            (self.tick(),)
+        ):
+            invitee = self.db.one(
+                "SELECT * FROM agents WHERE id=? AND alive=1", (pending["invitee_id"],)
+            )
+            proposer = self.db.one("SELECT * FROM agents WHERE id=?", (pending["proposer_id"],))
+            if not invitee or not proposer or invitee["is_user"]:
+                continue
+            response = self.mind.appointment_decision(
+                invitee, proposer,
+                {"place": pending["place_key"], "topic": pending["label"]},
+            )
+            self.respond_appointment(int(pending["id"]), response.action == "meet")
+
+        rows = self.db.query(
+            "SELECT * FROM appointments WHERE status='accepted' AND tick_due<=? ORDER BY id",
+            (self.tick(),)
+        )
+        for row in rows:
+            place = self.location(row["place_key"])
+            for participant in (row["proposer_id"], row["invitee_id"]):
+                agent = self.db.one("SELECT * FROM agents WHERE id=? AND alive=1", (participant,))
+                if agent:
+                    self.start_travel("agents", agent, place)
+            self.add_chat(
+                row["proposer_id"], row["invitee_id"],
+                f"在{place['label']}碰面了。", kind="meet", log_event=True,
+            )
+            self.db.execute("UPDATE appointments SET status='done' WHERE id=?", (row["id"],))
+
+    def user_action(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """用户化身的动作入口：不受 tick 内的 AI 决策影响。"""
+        user = self.user_agent()
+        if not user:
+            return {"ok": False, "message": "用户化身不存在。"}
+        action = str(payload.get("action", "idle"))
+        if action == "move":
+            if payload.get("x") is not None and payload.get("y") is not None:
+                x, y = int(payload["x"]), int(payload["y"])
+                cell = self.registry.navigation.nearest_passable((x, y)) or (x, y)
+                loc = {"x": cell[0], "y": cell[1], "label": f"({cell[0]},{cell[1]})"}
+            else:
+                target = str(payload.get("target") or "home")
+                loc = self.house_location(int(target[5:])) if target.startswith("house") \
+                    else self.location(target)
+            self.start_travel("agents", user, loc)
+            return {"ok": True, "message": f"前往{loc['label']}"}
+        if action == "talk":
+            to_id = int(payload.get("to_agent_id") or 0)
+            text = str(payload.get("text") or "").strip()
+            if not text:
+                return {"ok": False, "message": "说话内容不能为空。"}
+            self.add_chat(int(user["id"]), to_id, text, kind="user", log_event=True)
+            self.adjust_relation(int(user["id"]), to_id, 2, 1)
+            self.mark_social(int(user["id"]))
+            return {"ok": True, "message": f"已对 {self.agent_name(to_id)} 说：{text}"}
+        if action == "gift":
+            to_id = int(payload.get("to_agent_id") or 0)
+            item = str(payload.get("item") or "")
+            qty = max(1, int(payload.get("qty") or 1))
+            if not self.inv_qty(int(user["id"]), item) >= qty:
+                return {"ok": False, "message": "背包里没有足够的物品。"}
+            self.inv_take(int(user["id"]), item, qty)
+            self.inv_add(to_id, item, qty)
+            self.adjust_relation(int(user["id"]), to_id, 3 * qty, 2 * qty)
+            self.add_chat(int(user["id"]), to_id,
+                          f"送给你 {self.label(item)} x{qty}。", kind="gift", log_event=True)
+            return {"ok": True, "message": f"已赠送 {self.label(item)} x{qty}"}
+        if action == "appoint":
+            to_id = int(payload.get("to_agent_id") or 0)
+            lead = int(payload.get("lead_ticks") or self.registry.social.get("appointment_lead_ticks", 6))
+            place = str(payload.get("target") or self.registry.social.get("appointment_place", "market"))
+            return self.propose_appointment(int(user["id"]), to_id, self.tick() + lead, place,
+                                            str(payload.get("label") or ""))
+        return {"ok": True, "message": "你选择了闲适。"}
 
     # ---------- 通用工具 ----------
     def tick(self) -> int:
@@ -1450,7 +1667,8 @@ class World:
         rows = [
             dict(row) for row in self.db.query(
                 "SELECT tick,kind,subject,content,importance FROM agent_memories "
-                "WHERE agent_id=? ORDER BY tick DESC LIMIT 80", (agent_id,)
+                "WHERE agent_id=? ORDER BY tick DESC LIMIT ?",
+                (agent_id, int(self.registry.mind.get("memory_scan_limit", 300)))
             )
         ]
         keys = {str(key) for key in (subjects or []) if key}
@@ -1623,6 +1841,7 @@ class World:
         if not self.initialized:
             self.initialize()
         self.set_world_value("tick", str(self.tick() + 1))
+        self._process_appointments()
         self.systems["climate"].update()
         self.systems["resources"].update()
         self.systems["economy"].update()

@@ -18,7 +18,8 @@ def main(argv=None) -> None:
     parser.add_argument("--db", default=None, help="SQLite 路径；Web 默认 world.sqlite3，CLI 默认内存库")
     parser.add_argument("--host", default="127.0.0.1", help="Web 监听地址")
     parser.add_argument("--port", type=int, default=8000, help="Web 端口")
-    parser.add_argument("--interval", type=float, default=1.0, help="每 tick 间隔秒数")
+    parser.add_argument("--interval", type=float, default=None,
+                        help="每 tick 间隔秒数（默认取 config/world.json 的 simulation.seconds_per_tick）")
     parser.add_argument("--ticks", type=int, default=60, help="CLI 模式模拟 tick 数")
     parser.add_argument("--reset", action="store_true", help="重置动态世界状态")
     parser.add_argument("--quiet", action="store_true", help="CLI 模式不输出过程状态")
@@ -35,8 +36,12 @@ def main(argv=None) -> None:
         return
 
     from .server import serve
+    registry = Registry.load(args.config_dir)
+    interval = args.interval
+    if interval is None:
+        interval = float(registry.simulation.get("seconds_per_tick", 15.0))
     serve(args.config_dir, args.db or "world.sqlite3", args.host, args.port,
-          args.interval, args.reset)
+          interval, args.reset)
 
 
 if __name__ == "__main__":

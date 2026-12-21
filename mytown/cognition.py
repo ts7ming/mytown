@@ -43,6 +43,10 @@ class Perception:
     relation_history: List[Dict[str, Any]] = field(default_factory=list)
     place_familiarity: List[Dict[str, Any]] = field(default_factory=list)
     memories: List[Dict[str, Any]] = field(default_factory=list)
+    conversations: List[Dict[str, Any]] = field(default_factory=list)
+    appointments: List[Dict[str, Any]] = field(default_factory=list)
+    game_time: str = ""
+    available_targets: List[Dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -51,7 +55,7 @@ class Perception:
         """核心感知：每次决策都必须进入提示词，长度稳定。"""
         return {
             "tick": self.tick, "season": self.season, "weather": self.weather,
-            "persona": self.persona,
+            "game_time": self.game_time, "persona": self.persona,
             "self": {
                 key: self.self_state.get(key)
                 for key in ("name", "profession_label", "gender", "age", "hunger", "mood",
@@ -68,7 +72,9 @@ class Perception:
                             "affordable_food", "house_label", "arrived", "work_location",
                             "hobby_location", "travel_target", "weather_effects",
                             "season_effects")
-            },
+                            },
+                            "recent_conversation": self.conversations[:2],
+                            "appointments": self.appointments[:2],
             "actions": self.available_actions,
         }
 
@@ -80,6 +86,8 @@ class Perception:
             "warehouse": self.environment.get("warehouse", [])[:8],
             "prices": self.environment.get("prices", [])[:8],
             "memories": self.memories[:max_memories],
+            "conversations": self.conversations[:max_memories],
+            "available_targets": self.available_targets[:6],
         }
 
 
@@ -194,6 +202,37 @@ def rule_govern_decision(me: Dict[str, Any], context: Dict[str, Any]) -> Decisio
     )
 
 
+def rule_dialogue_decision(me: Dict[str, Any], other: Dict[str, Any],
+                           context: Dict[str, Any]) -> Decision:
+    """默认闲聊：根据关系、心情和当前情境生成一句话。"""
+    affinity = float((me.get("relation") or {}).get("affinity", 0))
+    mood = float(me.get("mood", 50))
+    name = str(other.get("name", "邻居"))
+    if affinity >= 60:
+        text = f"{name}，好久不见，最近一切都好吗？"
+    elif affinity <= -20:
+        text = f"{name}，我们得聊聊之前那件事。"
+    elif mood < 30:
+        text = f"{name}，今天我有点累，先歇会儿。"
+    else:
+        topic = context.get("topic") or "天气"
+        text = f"{name}，今天的{topic}真不错，你也在忙吗？"
+    return Decision("talk", target=str(other.get("id", "")),
+                    reason=f"与{name}闲聊，当前心情 {round(mood)}。",
+                    metadata={"text": text, "soul": "rule"})
+
+
+def rule_appointment_decision(me: Dict[str, Any], other: Dict[str, Any],
+                              context: Dict[str, Any]) -> Decision:
+    """默认邀约：在约定地点碰面。"""
+    name = str(other.get("name", "邻居"))
+    place = str(context.get("place") or "market")
+    text = f"{name}，我们约个时间在{place}碰面吧。"
+    return Decision("meet", target=str(other.get("id", "")),
+                    reason=f"邀请{name}在{place}见面。",
+                    metadata={"text": text, "place": place, "soul": "rule"})
+
+
 class Soul(ABC):
     """人物行动的“灵魂”接口。
 
@@ -245,6 +284,16 @@ class Soul(ABC):
         decision = rule_govern_decision(me, context)
         decision.metadata = {**decision.metadata, "soul": self.name}
         return decision
+
+    def dialogue_decision(self, me: Dict[str, Any], other: Dict[str, Any],
+                          context: Dict[str, Any]) -> Decision:
+        """社交对话；大模型灵魂可覆盖此接口生成个性化台词。"""
+        return rule_dialogue_decision(me, other, context)
+
+    def appointment_decision(self, me: Dict[str, Any], other: Dict[str, Any],
+                             context: Dict[str, Any]) -> Decision:
+        """邀约共同赴某地；默认使用规则模板。"""
+        return rule_appointment_decision(me, other, context)
 
     @abstractmethod
     def decide(self, perception: Perception) -> Decision:

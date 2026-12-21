@@ -21,7 +21,7 @@ class SnapshotSystem(System):
             "SELECT id,name,profession,gender,spouse_id,parent_id,education,skill,"
             "personality,hobby,preference,mood,hunger,gold,house_id,task,alive,age,x,y,"
             "target_x,target_y,travel_ticks,travel_path,travel_index,"
-            "former_profession,temporary,temp_until FROM agents ORDER BY id"
+            "former_profession,temporary,temp_until,is_user FROM agents ORDER BY id"
         )
         for agent in agents:
             agent["travel_path"] = decode_path(agent["travel_path"])
@@ -48,7 +48,11 @@ class SnapshotSystem(System):
                 agent["role_label"] = f"镇长（原{agent['former_profession_label']}）"
             if agent["is_temporary"]:
                 agent["role_label"] += f"（临时至{agent['temp_until']}）"
-            agent["color"] = definition.color if definition else "#656d76"
+            agent["color"] = "#cf222e" if agent["is_user"] else (
+                definition.color if definition else "#656d76"
+            )
+            agent["is_user"] = bool(agent["is_user"])
+            agent["role_label"] = "你（化身）" if agent["is_user"] else agent["role_label"]
             hobby = registry.hobbies.get(agent["hobby"])
             agent["hobby_label"] = hobby.label if hobby else agent["hobby"]
             agent["hobby_desc"] = hobby.desc if hobby else ""
@@ -177,6 +181,12 @@ class SnapshotSystem(System):
 
         return {
             "tick": world.tick(),
+            "game_time": world.game_time(),
+            "user_agent_id": user["id"] if (user := world.user_agent()) else None,
+            "chat": world.recent_chat(),
+            "appointments": self._rows(
+                "SELECT * FROM appointments ORDER BY tick_due DESC,id DESC LIMIT 30"
+            ),
             "season": world.world_value("season") or "-",
             "weather": world.world_value("weather") or "-",
             "gold": round(world.gold(), 2),

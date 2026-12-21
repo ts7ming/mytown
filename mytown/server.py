@@ -77,6 +77,16 @@ class WorldApp:
                 payload.get("place_kind"), payload.get("label"),
             )
 
+    def user_action(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self.lock:
+            return self.world.user_action(payload)
+
+    def respond_appointment(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self.lock:
+            return self.world.respond_appointment(
+                int(payload.get("appointment_id") or 0), bool(payload.get("accept"))
+            )
+
     def model_health(self) -> Dict[str, Any]:
         """探测 Ollama 服务健康状态与可用模型，供后台面板展示。"""
         config = self.world.registry.mind.get("ollama", {})
@@ -194,12 +204,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.app.issue_order(payload))
             except (TypeError, ValueError):
                 self._json({"ok": False, "message": "请求格式无效"}, 400)
+        elif path == "/api/user/action":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                self._json(self.app.user_action(payload))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
+        elif path == "/api/user/appoint":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                self._json(self.app.respond_appointment(payload))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
         else:
             self._json({"error": "not found"}, 404)
 
 
 def serve(config_dir: str, db_path: str, host: str = "127.0.0.1", port: int = 8000,
-          tick_seconds: float = 1.0, reset: bool = False) -> None:
+          tick_seconds: float = 15.0, reset: bool = False) -> None:
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     registry = Registry.load(config_dir)

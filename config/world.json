@@ -21,6 +21,22 @@
     "initial_household_food": 24,
     "personal_share": 3
   },
+  "simulation": {
+    "seconds_per_tick": 15.0,
+    "minutes_per_tick": 5,
+    "start_hour": 8,
+    "user_name": "你",
+    "chat_history_limit": 40
+  },
+  "social": {
+    "talk_cooldown_ticks": 6,
+    "gift_cooldown_ticks": 12,
+    "meet_cooldown_ticks": 24,
+    "appointment_lead_ticks": 6,
+    "appointment_place": "market",
+    "dialogue_max_chars": 240,
+    "gift_qty": 1
+  },
   "governance": {
     "order_cooldown_ticks": 12,
     "food_alert": 10,
@@ -80,19 +96,21 @@
     "mayor_soul": "ollama",
     "mayor_soul_enabled": true,
     "agent_souls": {},
-    "memory_size": 20,
-    "thought_limit": 10,
+    "memory_size": 60,
+    "thought_limit": 20,
     "nearby_radius": 8,
-    "prompt_max_chars": 4000,
-    "memory_max_items": 8,
+    "prompt_max_chars": 6000,
+    "memory_max_items": 16,
+    "memory_scan_limit": 300,
+    "conversation_max_items": 8,
     "ollama": {
       "base_url": "http://127.0.0.1:11434",
       "model": "qwen2.5:7b",
       "timeout": 120,
       "temperature": 0,
-      "num_predict": 1024,
-      "json_mode": false,
-      "cooldown_ticks": 30,
+      "num_predict": 512,
+      "json_mode": true,
+      "cooldown_ticks": 20,
       "fallback_soul": "rule"
     }
   },

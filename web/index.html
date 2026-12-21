@@ -11,6 +11,7 @@
   <h1 id="world-name">mytown</h1>
   <div class="stats">
     <div class="stat"><span>TICK</span><strong id="tick">-</strong></div>
+    <div class="stat"><span>镇中时间</span><strong id="game-time">-</strong></div>
     <div class="stat"><span>季节</span><strong id="season">-</strong></div>
     <div class="stat"><span>天气</span><strong id="weather">-</strong></div>
     <div class="stat"><span>人口</span><strong id="population">-</strong></div>
@@ -53,11 +54,29 @@
           </select>
           <button id="tool-reclaim" class="ghost" type="button">开荒</button>
           <button id="tool-bridge" class="ghost" type="button">修桥</button>
-          <span class="map-hint">拖拽移动 · 滚轮缩放 · 镇长点击地图下达指令</span>
+          <span class="map-hint">点击空地移动化身 · 点击居民交谈 · 拖拽移动地图 · 滚轮缩放</span>
         </div>
         <canvas id="world" width="960" height="576"></canvas>
         <div id="map-toast" class="map-toast" hidden></div>
         <div id="focus-card" class="focus-card" hidden></div>
+        <div id="avatar-menu" class="avatar-menu" hidden>
+          <div class="menu-head">
+            <span id="avatar-menu-title">交谈</span>
+            <button id="avatar-menu-close" class="focus-close" type="button">×</button>
+          </div>
+          <div id="avatar-menu-meta" class="menu-meta"></div>
+          <div id="avatar-menu-invite" class="menu-invite" hidden></div>
+          <textarea id="avatar-menu-text" rows="2" placeholder="输入你想说的话…"></textarea>
+          <div class="menu-row">
+            <button id="avatar-menu-talk" type="button">发送</button>
+            <button id="avatar-menu-gift" class="ghost" type="button">赠礼</button>
+            <button id="avatar-menu-appoint" class="ghost" type="button">邀约</button>
+            <button id="avatar-menu-follow" class="ghost" type="button">走近</button>
+          </div>
+          <select id="avatar-menu-item" title="赠送物品"></select>
+          <select id="avatar-menu-place" title="邀约地点"></select>
+          <div id="avatar-menu-log" class="menu-log"></div>
+        </div>
       </div>
       <div class="legend" id="legend"></div>
     </div>

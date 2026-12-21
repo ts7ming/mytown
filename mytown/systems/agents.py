@@ -19,6 +19,8 @@ class AgentSystem(System):
             arrived = world.advance_travel("agents", row)
             agent = world.db.one("SELECT * FROM agents WHERE id=?", (row["id"],))
             hunger = float(agent["hunger"]) + hunger_rate * hunger_mult
+            if agent["is_user"]:
+                hunger = min(hunger, death_at - 1)
             food = world.agent_food(agent, agent["preference"])
             own_food = next(
                 (item for item, qty in world.inventory(agent["id"]).items()
@@ -46,8 +48,11 @@ class AgentSystem(System):
                 "task": agent["task"],
             }
 
-            decision = mind.decide(agent, context)
-            task, hunger = mind.execute(agent, decision, context)
+            if agent["is_user"]:
+                task = agent["task"] or "由你操控"
+            else:
+                decision = mind.decide(agent, context)
+                task, hunger = mind.execute(agent, decision, context)
 
             alive = 1
             if hunger >= death_at:

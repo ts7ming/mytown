@@ -381,6 +381,94 @@ def hobby(world: Any, agent: sqlite3.Row) -> str:
     return "休闲·" + definition.label
 
 
+def _social_target(world: Any, agent: sqlite3.Row) -> Any:
+    agent_id = int(agent["id"])
+    decision = world.mind.last_decisions.get(agent_id, {})
+    target = str(decision.get("target") or "")
+    if target.isdigit():
+        other = world.db.one("SELECT * FROM agents WHERE id=? AND alive=1", (int(target),))
+        if other and abs(other["x"] - agent["x"]) + abs(other["y"] - agent["y"]) <= 8:
+            return other
+    radius = int(world.registry.mind.get("nearby_radius", 8))
+    return world.db.one(
+        "SELECT * FROM agents WHERE alive=1 AND id!=? "
+        "AND ABS(x-?)+ABS(y-?)<=? ORDER BY id LIMIT 1",
+        (agent_id, agent["x"], agent["y"], radius),
+    )
+
+
+def _social_text(world: Any, agent: sqlite3.Row) -> str:
+    decision = world.mind.last_decisions.get(int(agent["id"]), {})
+    return str((decision.get("metadata") or {}).get("text") or "").strip()
+
+
+@register("talk")
+def talk(world: Any, agent: sqlite3.Row) -> str:
+    other = _social_target(world, agent)
+    if not other:
+        return "无人交谈"
+    text = _social_text(world, agent)
+    if not text:
+        decision = world.mind.dialogue_decision(
+            agent, other, {"topic": world.world_value("weather") or "天气"}
+        )
+        text = str(decision.metadata.get("text") or decision.reason)
+    world.add_chat(int(agent["id"]), int(other["id"]), text, kind="talk", log_event=True)
+    world.adjust_relation(int(agent["id"]), int(other["id"]), 2, 1)
+    world.adjust_trait(int(agent["id"]), "友善", 0.01)
+    world.mark_social(int(agent["id"]))
+    return "交谈·" + other["name"]
+
+
+@register("gift")
+def gift(world: Any, agent: sqlite3.Row) -> str:
+    other = _social_target(world, agent)
+    if not other:
+        return "无人可赠"
+    qty = max(1, int(world.registry.social.get("gift_qty", 1)))
+    item = next(
+        (name for name, amount in world.inventory(int(agent["id"])).items()
+         if amount >= qty and world.category(name) != "tool"),
+        None,
+    )
+    if not item:
+        return "无物可赠"
+    world.inv_take(int(agent["id"]), item, qty)
+    world.inv_add(int(other["id"]), item, qty)
+    world.adjust_relation(int(agent["id"]), int(other["id"]), 3 * qty, 2 * qty)
+    text = _social_text(world, agent) or f"送你 {world.label(item)} x{qty}。"
+    world.add_chat(int(agent["id"]), int(other["id"]), text, kind="gift", log_event=True)
+    world.remember(int(other["id"]), "gift", agent["name"],
+                   f"收到{agent['name']}赠送的{world.label(item)} x{qty}。", 6)
+    world.mark_social(int(agent["id"]))
+    return "赠礼·" + other["name"]
+
+
+@register("meet")
+def meet(world: Any, agent: sqlite3.Row) -> str:
+    other = _social_target(world, agent)
+    if not other:
+        return "无人可邀"
+    config = world.registry.social
+    decision = world.mind.last_decisions.get(int(agent["id"]), {})
+    metadata = decision.get("metadata") or {}
+    place = str(metadata.get("place") or config.get("appointment_place", "market"))
+    lead = int(config.get("appointment_lead_ticks", 6))
+    title = str(metadata.get("text") or f"与{other['name']}相约").strip()[:40]
+    result = world.propose_appointment(
+        int(agent["id"]), int(other["id"]), world.tick() + lead, place, title
+    )
+    if result.get("ok") and not other["is_user"]:
+        response = world.mind.appointment_decision(
+            other, agent, {"place": place, "topic": title}
+        )
+        world.respond_appointment(
+            int(result["appointment_id"]), response.action == "meet"
+        )
+    world.mark_social(int(agent["id"]))
+    return "邀约·" + other["name"]
+
+
 @register("teach")
 def teach(world: Any, agent: sqlite3.Row) -> str:
     if not world.ensure_at("agents", agent, world.location("school")):

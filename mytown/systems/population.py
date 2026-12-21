@@ -26,7 +26,7 @@ class PopulationSystem(System):
         world = self.world
         for row in world.db.query(
             "SELECT id,name,house_id FROM agents "
-            "WHERE alive=1 AND temporary=1 AND temp_until>0 AND temp_until<=?",
+            "WHERE alive=1 AND is_user=0 AND temporary=1 AND temp_until>0 AND temp_until<=?",
             (world.tick(),),
         ):
             for item, qty in world.inventory(row["id"]).items():
@@ -56,7 +56,7 @@ class PopulationSystem(System):
         db = world.db
 
         for child in db.query(
-            "SELECT id,education,skill FROM agents WHERE alive = 1 AND age < ?", (adult_age,)
+            "SELECT id,education,skill FROM agents WHERE alive = 1 AND is_user = 0 AND age < ?", (adult_age,)
         ):
             education = child["education"] + per_tick
             skill = child["skill"]
@@ -69,7 +69,7 @@ class PopulationSystem(System):
             )
 
         for scholar in db.query(
-            "SELECT id,education,skill FROM agents WHERE alive = 1 AND profession = 'scholar'"
+            "SELECT id,education,skill FROM agents WHERE alive = 1 AND is_user = 0 AND profession = 'scholar'"
         ):
             education = scholar["education"] + 1
             skill = scholar["skill"]
@@ -87,11 +87,11 @@ class PopulationSystem(System):
         db = world.db
         mind = world.mind
         males = db.query(
-            "SELECT * FROM agents WHERE alive=1 AND gender='男' "
+            "SELECT * FROM agents WHERE alive=1 AND is_user=0 AND gender='男' "
             "AND spouse_id IS NULL AND age >= ? ORDER BY id", (age,)
         )
         females = db.query(
-            "SELECT * FROM agents WHERE alive=1 AND gender='女' "
+            "SELECT * FROM agents WHERE alive=1 AND is_user=0 AND gender='女' "
             "AND spouse_id IS NULL AND age >= ? ORDER BY id", (age,)
         )
         married = 0
@@ -153,7 +153,7 @@ class PopulationSystem(System):
         registry = world.registry
 
         fathers = db.query(
-            "SELECT * FROM agents WHERE alive=1 AND gender='男' "
+            "SELECT * FROM agents WHERE alive=1 AND is_user=0 AND gender='男' "
             "AND spouse_id IS NOT NULL AND age <= ? ORDER BY id", (fertile_max,)
         )
         births = 0

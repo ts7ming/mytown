@@ -58,6 +58,30 @@ class RuleSoul(Soul):
                         "根据人口、粮食与死亡情况更新全镇指令。"),
             )
 
+        targets = env.get("available_targets") or []
+        if "talk" in available and targets:
+            user = next((item for item in targets if item.get("is_user")), None)
+            if user and perception.tick % 4 == 0:
+                return Decision(
+                    "talk", target=str(user["id"]),
+                    reason="看到你在附近，主动打声招呼。",
+                    metadata={"text": "你好，今天想聊点什么？"},
+                )
+            if perception.tick % 11 == 0:
+                other = targets[perception.tick % len(targets)]
+                return Decision(
+                    "talk", target=str(other["id"]),
+                    reason=f"与{other.get('name')}闲聊，维持邻里关系。",
+                    metadata={"text": f"{other.get('name')}，最近过得怎么样？"},
+                )
+        if "meet" in available and targets and perception.tick % 23 == 0:
+            other = targets[perception.tick % len(targets)]
+            return Decision(
+                "meet", target=str(other["id"]),
+                reason=f"想约{other.get('name')}稍后在市集碰面。",
+                metadata={"place": "market", "text": f"{other.get('name')}，我们约个时间在市集见吧。"},
+            )
+
         if "work" in available:
             reason = (
                 f"生存优先：食物储备不足或私财仅 {gold:.0f} 金，需要劳动获取资源。"

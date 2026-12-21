@@ -45,6 +45,10 @@ class MindSystem(System):
     def memory_max_items(self) -> int:
         return max(1, int(self.config.get("memory_max_items", 8)))
 
+    @property
+    def conversation_max_items(self) -> int:
+        return max(1, int(self.config.get("conversation_max_items", 8)))
+
     def reset(self) -> None:
         self.souls.clear()
         self._manual_souls.clear()
@@ -67,6 +71,8 @@ class MindSystem(System):
 
     def soul_name_for(self, agent: Any) -> str:
         agent_id = int(agent["id"])
+        if "is_user" in agent.keys() and agent["is_user"]:
+            return "user"
         overrides = self.config.get("agent_souls", {})
         if str(agent_id) in overrides:
             return str(overrides[str(agent_id)])
@@ -193,6 +199,7 @@ class MindSystem(System):
     def available_actions(self, agent: Any, context: Dict[str, Any]) -> List[ActionDef]:
         registry = self.world.registry
         rules = registry.rules
+        nearby = self._nearby_agents(agent)
         actions: List[ActionDef] = []
 
         if context.get("food"):
@@ -255,6 +262,22 @@ class MindSystem(System):
                 effects=f"前往{self.world.location(hobby.location)['label']}，{cost}心情+{rules.get('mood_gain_per_hobby', 8)}。",
             ))
 
+        if nearby and self.world.social_ready(agent, "talk"):
+            actions.append(ActionDef(
+                "talk", "交谈", "talk", behavior="talk",
+                description="与附近居民聊天，交流近况与心情。",
+                effects="对话内容进入双方记忆，提升好感，冷却若干 tick。",
+            ))
+            actions.append(ActionDef(
+                "gift", "赠礼", "gift", behavior="gift",
+                description="把背包里的物品送给附近居民。",
+                effects="消耗 1 份物品，明显提升对方好感与信任。",
+            ))
+            actions.append(ActionDef(
+                "meet", "邀约", "meet", behavior="meet",
+                description="约附近居民在指定时间到公共场所碰面。",
+                effects="预约到将来某个 tick，双方到点自动前往约定地点。",
+            ))
         actions.append(ActionDef(
             "idle", "闲适", "idle", description="暂时不做任何事。",
             effects="不消耗资源，饥饿随时间继续增长。",
@@ -273,6 +296,26 @@ class MindSystem(System):
         location = self._nearest_location(agent["x"], agent["y"])
         nearby = self._nearby_agents(agent)
         relationships = self._relationships(agent)
+        game_time = world.game_time()["label"]
+        conversations = world.chat_for(agent_id, self.conversation_max_items)
+        appointments = [
+            dict(row) for row in world.db.query(
+                "SELECT id,proposer_id,invitee_id,tick_due,place_key,label,status "
+                "FROM appointments WHERE (proposer_id=? OR invitee_id=?) "
+                "AND status IN ('pending','accepted') ORDER BY tick_due LIMIT 5",
+                (agent_id, agent_id),
+            )
+        ]
+        available_targets = [
+            {
+                "id": other["id"], "name": other["name"],
+                "relation": other["relation"], "distance": other["distance"],
+                "is_user": bool(world.db.scalar(
+                    "SELECT is_user FROM agents WHERE id=?", (other["id"],)
+                )),
+            }
+            for other in nearby
+        ]
 
         world.visit_place(agent_id, location["key"])
         for other in nearby:
@@ -361,7 +404,7 @@ class MindSystem(System):
             project_info["x"] = site["x"] if site else None
             project_info["y"] = site["y"] if site else None
         environment = {
-            "tick": tick, "season": season, "weather": weather,
+            "tick": tick, "game_time": game_time, "season": season, "weather": weather,
             "eat_threshold": float(registry.rules.get("eat_threshold", 25)),
             "mayor_id": world.mayor_id(),
             "mayor_name": mayor["name"] if mayor else "空缺",
@@ -381,6 +424,9 @@ class MindSystem(System):
             "season_effects": registry.climate.get("season_effects", {}).get(season, {}),
             "weather_effects": registry.climate.get("weather_effects", {}).get(weather, {}),
             "warehouse": warehouse, "prices": prices,
+            "available_targets": available_targets,
+            "conversations": conversations,
+            "appointments": appointments,
         }
 
         actions = self.available_actions(agent, context)
@@ -416,6 +462,10 @@ class MindSystem(System):
             relation_history=relation_history,
             place_familiarity=world.familiar_places(agent_id, 4),
             memories=world.relevant_memories(agent_id, self.memory_max_items, memory_subjects),
+            conversations=conversations,
+            appointments=appointments,
+            game_time=game_time,
+            available_targets=available_targets,
         )
 
     def _record_thought(self, agent: Any, decision: Decision) -> None:
@@ -494,6 +544,24 @@ class MindSystem(System):
         self._record_thought_for(int(agent["id"]), decision)
         return decision
 
+    def dialogue_decision(self, agent: Any, other: Any, context: Dict[str, Any]) -> Decision:
+        soul = self.soul_for(agent)
+        decision = soul.dialogue_decision(
+            self._profile(agent, other), self._profile(other), context
+        )
+        decision.metadata = {**decision.metadata, "model": self._model_of(soul)}
+        self._record_thought_for(int(agent["id"]), decision)
+        return decision
+
+    def appointment_decision(self, agent: Any, other: Any, context: Dict[str, Any]) -> Decision:
+        soul = self.soul_for(agent)
+        decision = soul.appointment_decision(
+            self._profile(agent, other), self._profile(other), context
+        )
+        decision.metadata = {**decision.metadata, "model": self._model_of(soul)}
+        self._record_thought_for(int(agent["id"]), decision)
+        return decision
+
     def decide(self, agent: Any, context: Dict[str, Any]) -> Decision:
         perception = self.perceive(agent, context)
         soul = self.soul_for(agent)
@@ -539,6 +607,9 @@ class MindSystem(System):
 
         if decision.action == "build":
             return self._behavior("build", agent, "工程停滞"), hunger
+
+        if decision.action in ("talk", "gift", "meet"):
+            return self._behavior(decision.action, agent, "社交停顿"), hunger
 
         if decision.action == "hobby":
             return self._behavior("hobby", agent, "前往休闲"), hunger

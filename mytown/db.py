@@ -125,7 +125,9 @@ CREATE TABLE IF NOT EXISTS agents (
     former_profession TEXT,
     temporary INTEGER NOT NULL DEFAULT 0,
     temp_until INTEGER NOT NULL DEFAULT 0,
-    project_id INTEGER
+    project_id INTEGER,
+    is_user INTEGER NOT NULL DEFAULT 0,
+    last_social_tick INTEGER NOT NULL DEFAULT -999
 );
 CREATE TABLE IF NOT EXISTS animals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -222,6 +224,29 @@ CREATE TABLE IF NOT EXISTS profession_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_profession_requests_status
     ON profession_requests(status, target_profession, tick DESC);
+CREATE TABLE IF NOT EXISTS chat_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tick INTEGER NOT NULL,
+    speaker_id INTEGER,
+    listener_id INTEGER,
+    speaker_name TEXT NOT NULL DEFAULT '',
+    listener_name TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'talk',
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_chat_log_tick ON chat_log(tick DESC);
+CREATE TABLE IF NOT EXISTS appointments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    proposer_id INTEGER NOT NULL,
+    invitee_id INTEGER NOT NULL,
+    tick_due INTEGER NOT NULL,
+    place_key TEXT NOT NULL DEFAULT 'market',
+    label TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_appointments_due ON appointments(status, tick_due);
 """
 
 AGENT_EXTRA_COLUMNS = (
@@ -240,6 +265,8 @@ AGENT_EXTRA_COLUMNS = (
     ("temporary", "INTEGER NOT NULL DEFAULT 0"),
     ("temp_until", "INTEGER NOT NULL DEFAULT 0"),
     ("project_id", "INTEGER"),
+    ("is_user", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_social_tick", "INTEGER NOT NULL DEFAULT -999"),
 )
 SPATIAL_COLUMNS = (
     ("x", "REAL NOT NULL DEFAULT 10"),

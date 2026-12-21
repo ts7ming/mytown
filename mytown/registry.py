@@ -91,6 +91,8 @@ class Registry:
                  professions: Dict[str, Any], creatures: Dict[str, Any]):
         self.world = world
         self.rules = world["world"]
+        self.simulation = world.get("simulation", {})
+        self.social = world.get("social", {})
         self.governance = world.get("governance", {})
         self.science = world.get("science", {})
         self.mind = world.get("mind", {})

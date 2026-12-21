@@ -123,7 +123,7 @@ class MapView {
       const d = this.display['a' + a.id] || a;
       if (hit(X(d.x), Y(d.y), cs * 0.4, cs * 0.5)) {
         return {
-          x: d.x, y: d.y,
+          x: d.x, y: d.y, agent: a,
           content: {
             title: a.name, titleClass: 'font-person',
             desc: a.bio, tag: `${a.role_label} · ${a.task}`,
@@ -253,21 +253,35 @@ class MapView {
     if (this.suppressClick) setTimeout(() => { this.suppressClick = false; }, 0);
   }
 
+  eventWorld(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = (event.clientX - rect.left) * this.canvas.width / rect.width;
+    const my = (event.clientY - rect.top) * this.canvas.height / rect.height;
+    return this.screenToWorld(mx, my, this.geometry());
+  }
+
   onClick(event) {
     if (this.suppressClick) return;
     if (this.tool && this.onToolClick) {
-      const rect = this.canvas.getBoundingClientRect();
-      const mx = (event.clientX - rect.left) * this.canvas.width / rect.width;
-      const my = (event.clientY - rect.top) * this.canvas.height / rect.height;
-      const world = this.screenToWorld(mx, my, this.geometry());
+      if (this.onOtherClick) this.onOtherClick();
+      const world = this.eventWorld(event);
       this.onToolClick(this.tool, Math.round(world.x), Math.round(world.y));
       return;
     }
     const picked = this.pick(event);
     if (!picked) {
       this.focusCard.hidden = true;
+      if (this.onMapClick) {
+        const world = this.eventWorld(event);
+        this.onMapClick(Math.round(world.x), Math.round(world.y));
+      }
       return;
     }
+    if (picked.agent && !picked.agent.is_user && this.onAgentClick) {
+      this.onAgentClick(picked.agent);
+      return;
+    }
+    if (this.onOtherClick) this.onOtherClick();
     this.focusOn(picked.x, picked.y);
     this.showFocus(picked.content);
   }
@@ -360,8 +374,12 @@ class MapView {
 
   followRoute(key, entity) {
     const route = this.routes.get(key);
-    if (!route || route.cursor + 1 >= route.path.length) {
+    if (!route) {
       return this.lerp(key, entity.x, entity.y);
+    }
+    if (route.cursor + 1 >= route.path.length) {
+      const last = route.path[route.path.length - 1];
+      return this.lerp(key, last[0], last[1]);
     }
     const d = this.display[key] || { x: route.path[0][0], y: route.path[0][1] };
     const next = route.path[route.cursor + 1];
@@ -1043,6 +1061,15 @@ class MapView {
     state.agents.forEach(agent => {
       if (!agent.alive) return;
       const d = this.followRoute('a' + agent.id, agent);
+      if (agent.is_user) {
+        ctx.save();
+        ctx.strokeStyle = '#cf222e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(X(d.x), Y(d.y) + cs * 0.1, cs * 0.45, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       this.drawPerson(ctx, agent, d, geom);
     });
     this.drawWeather(ctx);
