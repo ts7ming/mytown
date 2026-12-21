@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +31,26 @@ class WorldApp:
         self.lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        self._cache_lock = threading.Lock()
+        self._state_cache: Optional[Dict[str, Any]] = None
+        self._revision = 0
+        self._last_tick_seconds = 0.0
+        self._publish_snapshot()
+
+    def _build_snapshot_locked(self) -> None:
+        state = self.world.snapshot(self.running)
+        self._revision += 1
+        state["revision"] = self._revision
+        state["server"] = {
+            "tick_seconds": self.tick_seconds,
+            "last_tick_seconds": round(self._last_tick_seconds, 2),
+        }
+        with self._cache_lock:
+            self._state_cache = state
+
+    def _publish_snapshot(self) -> None:
+        with self.lock:
+            self._build_snapshot_locked()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="world-ticker")
@@ -41,18 +62,31 @@ class WorldApp:
                 break
             if self.running:
                 with self.lock:
+                    started = time.perf_counter()
                     self.world.step()
+                    self._last_tick_seconds = time.perf_counter() - started
+                    self._build_snapshot_locked()
 
     def is_running(self) -> bool:
         return self.running
 
     def set_running(self, value: bool) -> None:
-        self.running = bool(value)
+        with self.lock:
+            self.running = bool(value)
+            self._build_snapshot_locked()
 
     def snapshot(self) -> Dict[str, Any]:
-        with self.lock:
-            state = self.world.snapshot(self.running)
-        return state
+        """API 直接读缓存，避免前端在模型思考期间被世界锁阻塞。"""
+        with self._cache_lock:
+            if self._state_cache is None:
+                placeholder: Dict[str, Any] = {}
+            else:
+                placeholder = self._state_cache
+        if placeholder:
+            return placeholder
+        self._publish_snapshot()
+        with self._cache_lock:
+            return self._state_cache or {}
 
     def mind(self, agent_id: int) -> Dict[str, Any]:
         with self.lock:
@@ -60,38 +94,51 @@ class WorldApp:
 
     def set_soul(self, agent_id: int, name: str) -> str:
         with self.lock:
-            return self.world.set_soul(agent_id, name)
+            result = self.world.set_soul(agent_id, name)
+            self._build_snapshot_locked()
+            return result
 
     def set_all_souls(self, name: str) -> int:
         with self.lock:
-            return self.world.set_all_souls(name)
+            result = self.world.set_all_souls(name)
+            self._build_snapshot_locked()
+            return result
 
     def set_model(self, model: str) -> int:
         with self.lock:
-            return self.world.mind.set_model(model)
+            result = self.world.mind.set_model(model)
+            self._build_snapshot_locked()
+            return result
 
     def issue_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
-            return self.world.issue_build_order(
+            result = self.world.issue_build_order(
                 str(payload.get("kind", "")), payload.get("x"), payload.get("y"),
                 payload.get("place_kind"), payload.get("label"),
             )
+            self._build_snapshot_locked()
+            return result
 
     def user_action(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
-            return self.world.user_action(payload)
+            result = self.world.user_action(payload)
+            self._build_snapshot_locked()
+            return result
 
     def respond_appointment(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
-            return self.world.respond_appointment(
+            result = self.world.respond_appointment(
                 int(payload.get("appointment_id") or 0), bool(payload.get("accept"))
             )
+            self._build_snapshot_locked()
+            return result
 
     def set_agent_mode(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
             ok = self.world.set_agent_mode(
                 int(payload.get("agent_id") or 0), str(payload.get("mode", ""))
             )
+            self._build_snapshot_locked()
             return {"ok": ok, "message": "模式已更新" if ok else "模式无效或居民不存在"}
 
     def model_health(self) -> Dict[str, Any]:

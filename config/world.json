@@ -22,7 +22,7 @@
     "personal_share": 3
   },
   "simulation": {
-    "seconds_per_tick": 15.0,
+    "seconds_per_tick": 12.0,
     "minutes_per_tick": 5,
     "start_hour": 8,
     "user_name": "你",
@@ -105,17 +105,18 @@
     "conversation_max_items": 8,
     "modes": {
       "plan_count": 8,
-      "plan_batch_size": 4,
-      "plan_interval_ticks": 1,
+      "plan_batch_size": 1,
+      "plan_interval_ticks": 6,
       "plan_steps_per_horizon": 3,
       "ollama_on_user_interaction": true
     },
     "ollama": {
       "base_url": "http://127.0.0.1:11434",
-      "model": "qwen2.5:7b",
-      "timeout": 120,
+      "model": "qwen4-uncensored:latest",
+      "timeout": 30,
       "temperature": 0,
-      "num_predict": 512,
+      "num_predict": 256,
+      "think": false,
       "json_mode": true,
       "cooldown_ticks": 20,
       "fallback_soul": "rule"

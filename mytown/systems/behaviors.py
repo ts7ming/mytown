@@ -48,11 +48,17 @@ def govern(world: Any, agent: sqlite3.Row) -> str:
         return "非镇长"
     if not world.governor_due():
         return "镇务已定"
-    decision = world.mind.govern_decision(agent)
-    order = decision.metadata.get("order") or {
-        "priority": decision.target or "growth",
-        "label": "发展人口", "reason": decision.reason,
-    }
+    cached = world.mind.last_decisions.get(int(agent["id"])) or {}
+    cached_order = (cached.get("metadata") or {}).get("order")
+    if cached.get("action") == "govern" and cached_order \
+            and int(cached_order.get("tick", -1)) == world.tick():
+        order = cached_order
+    else:
+        decision = world.mind.govern_decision(agent)
+        order = decision.metadata.get("order") or {
+            "priority": decision.target or "growth",
+            "label": "发展人口", "reason": decision.reason,
+        }
     situation = world.governance_context()
     labels = {
         "relief": "救灾减亡", "food": "保障粮食",

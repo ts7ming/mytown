@@ -87,6 +87,8 @@ class OllamaSoul(Soul):
             "并听从镇长发布的全镇指令。\n"
             "只输出合法 JSON，不要解释，不要 Markdown。字段：action、target、reason、confidence，"
             "社交时可附带 text（要说的话）与 place（邀约地点）。\n"
+            "当 action=govern 时必须附带 priority 字段，取 relief/food/birth/growth 之一。\n"
+            "reason 控制在 30 字以内，只写最关键原因。\n"
             "action 必须严格来自可选操作 key；不需要 target 时填空字符串。\n"
             "target 可以是地点 key，也可以是可选交谈对象的数字 id；请选择附近的人。\n"
             "提示中包含与某人的关系史、最近对话、约定、地点熟悉度与重大事件记忆，"
@@ -128,6 +130,8 @@ class OllamaSoul(Soul):
             "stream": False,
             "options": {"temperature": self.temperature, "num_predict": self.num_predict},
         }
+        if "think" in self.config:
+            payload["think"] = bool(self.config["think"])
         if self.config.get("json_mode", False):
             payload["format"] = "json"
         request = urllib.request.Request(
@@ -167,6 +171,19 @@ class OllamaSoul(Soul):
             metadata["text"] = str(data["text"]).strip()[:240]
         if str(data.get("place") or "").strip():
             metadata["place"] = str(data["place"]).strip()[:40]
+        if action == "govern":
+            priority = str(data.get("priority", "")).strip().lower()
+            if priority not in GOVERNANCE_LABELS:
+                current = (perception.environment.get("governance_order") or {}).get(
+                    "priority", "growth"
+                )
+                priority = current if current in GOVERNANCE_LABELS else "growth"
+            target = priority
+            metadata["order"] = {
+                "priority": priority, "label": GOVERNANCE_LABELS[priority],
+                "reason": str(data.get("reason", ""))[:160] or "模型未说明原因",
+                "tick": perception.tick,
+            }
 
         reason = str(data.get("reason", ""))[:160] or "模型未说明原因"
         try:

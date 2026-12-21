@@ -4,6 +4,7 @@ let adminMode = false;
 let modelHealth = null;
 let buildTool = null;
 let toastTimer = null;
+let lastRevision = -1;
 
 function showToast(message, type = '') {
   const box = $('map-toast');
@@ -56,6 +57,9 @@ function render(s) {
   $('gold').textContent = s.gold.toFixed(1) + ' 金';
   $('status').textContent = s.running ? '运行中' : '已暂停';
   $('status').className = s.running ? 'alive' : 'dead';
+  $('status').title = s.server
+    ? `间隔 ${s.server.tick_seconds}s，上次 tick ${s.server.last_tick_seconds}s`
+    : '';
   $('pause').textContent = s.running ? '暂停' : '恢复';
   $('pause').className = s.running ? '' : 'paused';
   running = s.running;
@@ -195,10 +199,14 @@ mapView.onMapClick = handleMapClick;
 mapView.onAgentClick = handleAgentClick;
 mapView.onOtherClick = closeAvatarMenu;
 
-async function refresh() {
+async function refresh(force = false) {
+  if (document.hidden && !force) return;
   try {
     const r = await fetch('/api/state', { cache: 'no-store' });
-    render(await r.json());
+    const s = await r.json();
+    if (!force && s.revision === lastRevision) return;
+    lastRevision = s.revision;
+    render(s);
   } catch (e) {
     $('status').textContent = '连接中断';
     $('status').className = 'dead';
@@ -363,6 +371,6 @@ document.addEventListener('change', async event => {
 
 renderLegend();
 refreshHealth();
-setInterval(refreshHealth, 5000);
-refresh();
+setInterval(refreshHealth, 15000);
+refresh(true);
 setInterval(refresh, 1000);
