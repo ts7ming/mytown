@@ -9,6 +9,13 @@ class MapView {
     this.labels = [];
     this.frame = 0;
     this.camera = { x: 24, y: 9, zoom: 1 };
+    this.centerSet = false;
+    this.tool = null;
+    this.onToolClick = null;
+    this.terrain = null;
+    this.reservedSet = new Set();
+    this.riverSet = new Set();
+    this.bridgeSuggestions = [];
     this.routes = new Map();
     this.dragging = null;
     this.suppressClick = false;
@@ -50,6 +57,15 @@ class MapView {
 
   setState(state) {
     this.state = state;
+    this.terrain = state.map.terrain || null;
+    this.reservedSet = new Set((this.terrain?.reserved || []).map(p => p[0] + ',' + p[1]));
+    this.riverSet = new Set((state.map.river_tiles || []).map(p => p.x + ',' + p.y));
+    this.bridgeSuggestions = state.map.bridge_suggestions || [];
+    if (!this.centerSet && state.map.center) {
+      this.camera.x = Number(state.map.center.x);
+      this.camera.y = Number(state.map.center.y) + 1;
+      this.centerSet = true;
+    }
     this.clampCamera();
     this.syncRoutes();
   }
@@ -66,15 +82,9 @@ class MapView {
   }
 
   clampCamera() {
-    if (!this.state) return;
-    const { width, height } = this.state.map;
-    const cs = this.tilePx();
-    const halfW = this.canvas.width / (2 * cs);
-    const halfH = this.canvas.height / (2 * cs);
-    this.camera.x = halfW * 2 >= width
-      ? width / 2 : Math.max(halfW, Math.min(width - halfW, this.camera.x));
-    this.camera.y = halfH * 2 >= height
-      ? height / 2 : Math.max(halfH, Math.min(height - halfH, this.camera.y));
+    const limit = 1024;
+    this.camera.x = Math.max(-limit, Math.min(limit, this.camera.x));
+    this.camera.y = Math.max(-limit, Math.min(limit, this.camera.y));
   }
 
   focusOn(x, y) {
@@ -130,6 +140,18 @@ class MapView {
           content: {
             title: a.kind, titleClass: 'font-person',
             desc: `${a.age} 岁，饥饿 ${Math.round(a.hunger)}。`, tag: '牧场动物',
+          },
+        };
+      }
+    }
+    for (const node of this.state.resource_nodes || []) {
+      if (hit(X(node.x + 0.75), Y(node.y + 0.75), cs * 0.3, cs * 0.3)) {
+        return {
+          x: node.x + 0.5, y: node.y + 0.5,
+          content: {
+            title: node.label || node.kind, titleClass: 'font-item',
+            desc: `${node.desc || '野外资源点'}（${node.x}, ${node.y}）`,
+            tag: `资源点 · 存量 ${node.amount}/${node.max_amount}`,
           },
         };
       }
@@ -233,6 +255,14 @@ class MapView {
 
   onClick(event) {
     if (this.suppressClick) return;
+    if (this.tool && this.onToolClick) {
+      const rect = this.canvas.getBoundingClientRect();
+      const mx = (event.clientX - rect.left) * this.canvas.width / rect.width;
+      const my = (event.clientY - rect.top) * this.canvas.height / rect.height;
+      const world = this.screenToWorld(mx, my, this.geometry());
+      this.onToolClick(this.tool, Math.round(world.x), Math.round(world.y));
+      return;
+    }
     const picked = this.pick(event);
     if (!picked) {
       this.focusCard.hidden = true;
@@ -365,24 +395,57 @@ class MapView {
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
 
+  hash2(x, y, seed) {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 2246822519)) >>> 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+
+  valueNoise(x, y, scale, seed) {
+    const fx = x / scale, fy = y / scale;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const tx = fx - x0, ty = fy - y0;
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    const a = this.hash2(x0, y0, seed), b = this.hash2(x0 + 1, y0, seed);
+    const c = this.hash2(x0, y0 + 1, seed), d = this.hash2(x0 + 1, y0 + 1, seed);
+    const top = a + (b - a) * sx, bottom = c + (d - c) * sx;
+    return top + (bottom - top) * sy;
+  }
+
+  fbm(x, y, seed) {
+    return this.valueNoise(x, y, 26, seed) * 0.55
+      + this.valueNoise(x, y, 11, seed + 17) * 0.30
+      + this.valueNoise(x, y, 4, seed + 31) * 0.15;
+  }
+
+  terrainKind(x, y) {
+    if (!this.terrain) return 'plain';
+    if (this.reservedSet.has(x + ',' + y)) return 'plain';
+    if (this.riverSet.has(x + ',' + y)) return 'water';
+    const h = this.fbm(x, y, this.terrain.seed);
+    if (h < this.terrain.water_line) return 'water';
+    if (h > this.terrain.rock_line) return 'rock';
+    if (h > this.terrain.forest_line) return 'forest';
+    return 'plain';
+  }
+
   palette(season) {
     const palettes = {
-      '春': { grass: ['#7ec850', '#72bd45', '#8ad45c'], light: '#a5e07a', path: '#d8c39a', edge: '#b9a47c', soil: '#8b5a2b', crop: '#4faa3a', tree: '#2f7d32', leaf: '#48a34b', water: '#4d9de0' },
-      '夏': { grass: ['#6fbf45', '#64b23c', '#7dcc52'], light: '#9bdc6c', path: '#d2bd90', edge: '#b29f75', soil: '#805027', crop: '#3f9c34', tree: '#276d2c', leaf: '#3d963e', water: '#3f96d8' },
-      '秋': { grass: ['#b6a44e', '#a89542', '#c4b45c'], light: '#d8c878', path: '#cbb58c', edge: '#a99068', soil: '#734523', crop: '#a8862c', tree: '#8a6a2b', leaf: '#c28a35', water: '#4b8fbe' },
-      '冬': { grass: ['#dfe8e4', '#e8efec', '#d3ded9'], light: '#ffffff', path: '#c8d2d0', edge: '#aebbb8', soil: '#6b5b4d', crop: '#7d9a72', tree: '#5c6b60', leaf: '#82958a', water: '#79b4d6' },
+      '春': { grass: ['#7ec850', '#72bd45', '#8ad45c'], light: '#a5e07a', path: '#d8c39a', edge: '#b9a47c', soil: '#8b5a2b', crop: '#4faa3a', tree: '#2f7d32', leaf: '#48a34b', water: '#4d9de0', rock: '#929aa3', forest: '#4f9c3f', forestLeaf: '#2f6b2f' },
+      '夏': { grass: ['#6fbf45', '#64b23c', '#7dcc52'], light: '#9bdc6c', path: '#d2bd90', edge: '#b29f75', soil: '#805027', crop: '#3f9c34', tree: '#276d2c', leaf: '#3d963e', water: '#3f96d8', rock: '#89929c', forest: '#4a9136', forestLeaf: '#27652b' },
+      '秋': { grass: ['#b6a44e', '#a89542', '#c4b45c'], light: '#d8c878', path: '#cbb58c', edge: '#a99068', soil: '#734523', crop: '#a8862c', tree: '#8a6a2b', leaf: '#c28a35', water: '#4b8fbe', rock: '#8a8377', forest: '#9a7b32', forestLeaf: '#6e5a26' },
+      '冬': { grass: ['#dfe8e4', '#e8efec', '#d3ded9'], light: '#ffffff', path: '#c8d2d0', edge: '#aebbb8', soil: '#6b5b4d', crop: '#7d9a72', tree: '#5c6b60', leaf: '#82958a', water: '#79b4d6', rock: '#aeb8b6', forest: '#5c6b60', forestLeaf: '#46564c' },
     };
     return palettes[season] || palettes['春'];
   }
 
   visibleBounds(geom) {
     const { cs, ox, oy } = geom;
-    const { width, height } = this.state.map;
     return {
-      x0: Math.max(0, Math.floor(-ox / cs) - 1),
-      y0: Math.max(0, Math.floor(-oy / cs) - 1),
-      x1: Math.min(width - 1, Math.ceil((this.canvas.width - ox) / cs) + 1),
-      y1: Math.min(height - 1, Math.ceil((this.canvas.height - oy) / cs) + 1),
+      x0: Math.floor(-ox / cs) - 1,
+      y0: Math.floor(-oy / cs) - 1,
+      x1: Math.ceil((this.canvas.width - ox) / cs) + 1,
+      y1: Math.ceil((this.canvas.height - oy) / cs) + 1,
     };
   }
 
@@ -393,9 +456,34 @@ class MapView {
       for (let x = bounds.x0; x <= bounds.x1; x++) {
         const px = ox + x * cs;
         const py = oy + y * cs;
+        const kind = this.terrainKind(x, y);
         const r = this.hash(x, y, 3);
+        if (kind === 'water') {
+          ctx.fillStyle = pal.water;
+          ctx.fillRect(px, py, cs, cs);
+          ctx.fillStyle = 'rgba(255,255,255,0.55)';
+          ctx.fillRect(px + 5, py + 8, 10, 2);
+          ctx.fillRect(px + 16, py + 20, 8, 2);
+          continue;
+        }
+        if (kind === 'rock') {
+          ctx.fillStyle = pal.rock;
+          ctx.fillRect(px, py, cs, cs);
+          ctx.fillStyle = 'rgba(31,35,40,0.28)';
+          ctx.fillRect(px + 6, py + 9, 12, 7);
+          ctx.fillRect(px + 17, py + 17, 9, 8);
+          ctx.fillStyle = 'rgba(255,255,255,0.25)';
+          ctx.fillRect(px + 7, py + 9, 7, 3);
+          continue;
+        }
         ctx.fillStyle = pal.grass[Math.floor(r * pal.grass.length)];
         ctx.fillRect(px, py, cs, cs);
+        if (kind === 'forest') {
+          ctx.fillStyle = pal.forest;
+          ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
+          this.drawTree(ctx, px, py, { ...pal, tree: pal.forest, leaf: pal.forestLeaf }, 0.85);
+          continue;
+        }
         if (r > 0.62) {
           ctx.fillStyle = season === '冬' ? pal.light : pal.leaf;
           ctx.fillRect(px + 4, py + 6, 3, 3);
@@ -468,26 +556,51 @@ class MapView {
   }
 
   drawRiver(ctx, geom) {
-    const river = this.state.map.river || [];
     const { cs, ox, oy } = geom;
-    for (const seg of river) {
-      const x1 = Math.min(seg.x1, seg.x2);
-      const x2 = Math.max(seg.x1, seg.x2);
-      const y1 = Math.min(seg.y1, seg.y2);
-      const y2 = Math.max(seg.y1, seg.y2);
+    const bounds = this.visibleBounds(geom);
+    const paint = (x, y) => {
+      if (x < bounds.x0 || x > bounds.x1 || y < bounds.y0 || y > bounds.y1) return;
+      const px = ox + x * cs;
+      const py = oy + y * cs;
+      ctx.fillStyle = '#2f6f9e';
+      ctx.fillRect(px, py, cs, cs);
+      ctx.fillStyle = '#4d9de0';
+      ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
+      ctx.fillStyle = '#bfe3f5';
+      ctx.fillRect(px + 5, py + 9, 10, 2);
+      ctx.fillRect(px + 17, py + 20, 8, 2);
+    };
+    if (this.state.map.river_tiles?.length) {
+      for (const tile of this.state.map.river_tiles) paint(tile.x, tile.y);
+      return;
+    }
+    for (const seg of this.state.map.river || []) {
+      const x1 = Math.min(seg.x1, seg.x2), x2 = Math.max(seg.x1, seg.x2);
+      const y1 = Math.min(seg.y1, seg.y2), y2 = Math.max(seg.y1, seg.y2);
       for (let x = x1; x <= x2; x++) {
-        for (let y = y1; y <= y2; y++) {
-          const px = ox + x * cs;
-          const py = oy + y * cs;
-          ctx.fillStyle = '#2f6f9e';
-          ctx.fillRect(px, py, cs, cs);
-          ctx.fillStyle = '#4d9de0';
-          ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
-          ctx.fillStyle = '#bfe3f5';
-          ctx.fillRect(px + 5, py + 9, 10, 2);
-          ctx.fillRect(px + 17, py + 20, 8, 2);
-        }
+        for (let y = y1; y <= y2; y++) paint(x, y);
       }
+    }
+  }
+
+  drawBridgeSuggestions(ctx, geom) {
+    const { cs, X, Y } = geom;
+    const bounds = this.visibleBounds(geom);
+    const pulse = 0.55 + 0.35 * Math.sin(this.frame * 0.08);
+    for (const site of this.bridgeSuggestions) {
+      if (site.built || site.x < bounds.x0 || site.x > bounds.x1
+        || site.y < bounds.y0 || site.y > bounds.y1) continue;
+      const cx = X(site.x), cy = Y(site.y);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#e3b341';
+      ctx.fillRect(cx - 4, cy - 4, 8, 8);
+      ctx.fillStyle = '#1f2328';
+      ctx.font = `bold ${Math.max(9, Math.round(cs * 0.3))}px "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('桥', cx, cy);
+      ctx.restore();
     }
   }
 
@@ -905,11 +1018,21 @@ class MapView {
     this.drawRoads(ctx, geom, pal);
     this.drawRiver(ctx, geom);
     this.drawBridges(ctx, geom);
+    this.drawBridgeSuggestions(ctx, geom);
     (state.map.houses || []).forEach(house => this.drawHouseTile(ctx, house, geom));
     (state.map.facilities || []).forEach(f => this.drawFacility(ctx, f, geom));
     state.map.locations.forEach(loc => this.drawLocation(ctx, loc, geom, pal));
-    state.plots.forEach(plot => this.drawPlot(ctx, plot, geom, pal));
-    state.resource_nodes.forEach(node => this.drawResourceNode(ctx, node, geom));
+    const bounds = this.visibleBounds(geom);
+    state.plots.forEach(plot => {
+      if (plot.x >= bounds.x0 && plot.x <= bounds.x1 && plot.y >= bounds.y0 && plot.y <= bounds.y1) {
+        this.drawPlot(ctx, plot, geom, pal);
+      }
+    });
+    state.resource_nodes.forEach(node => {
+      if (node.x >= bounds.x0 && node.x <= bounds.x1 && node.y >= bounds.y0 && node.y <= bounds.y1) {
+        this.drawResourceNode(ctx, node, geom);
+      }
+    });
     this.drawTravel(ctx, geom);
 
     state.animals.forEach(animal => {

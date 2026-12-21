@@ -11,7 +11,7 @@ from .db import Database
 from .navigation import decode_path, encode_path
 from .systems import (
     AgentSystem, AnimalSystem, ClimateSystem, EconomySystem, MindSystem,
-    PopulationSystem, SnapshotSystem, StaticDataSystem,
+    PopulationSystem, ResourceSystem, SnapshotSystem, StaticDataSystem,
 )
 
 
@@ -33,6 +33,7 @@ class World:
         self.db = Database(db_path)
         self.systems: Dict[str, Any] = {}
         self.initialized = False
+        self._bridge_hint_cache: Dict[str, Any] = {"key": None, "value": []}
 
     # ---------- 初始化 ----------
     def initialize(self, reset: bool = False) -> None:
@@ -44,6 +45,8 @@ class World:
                 self.systems["mind"].reset()
         static.setup()
         self._register_systems()
+        self._seed_build_sites()
+        self.sync_navigation()
         for name in ("economy",):
             if self.db.scalar("SELECT COUNT(*) FROM market_prices") == 0:
                 self.systems[name].setup()
@@ -59,6 +62,7 @@ class World:
             return
         self.systems = {
             "climate": ClimateSystem(self),
+            "resources": ResourceSystem(self),
             "economy": EconomySystem(self),
             "mind": MindSystem(self),
             "agents": AgentSystem(self),
@@ -121,11 +125,42 @@ class World:
                 (kind, kind, loc.label, loc.x, loc.y),
             )
 
+    def _seed_build_sites(self) -> None:
+        """配置中的预留地块与运行时新建地块统一存放在数据库。"""
+        config = self.registry.science
+        for site in config.get("expansion_sites", []):
+            if self.db.scalar("SELECT COUNT(*) FROM build_sites WHERE site_key=?", (site["key"],)):
+                continue
+            self.db.execute(
+                "INSERT INTO build_sites(site_key,kind,label,x,y,color,road,created_tick) "
+                "VALUES(?,?,?,?,?,?,?,0)",
+                (
+                    site["key"], site["kind"], site["label"],
+                    int(site["x"]), int(site["y"]), site.get("color", "#8250df"),
+                    json.dumps(site.get("road") or [], separators=(",", ":")),
+                ),
+            )
+
+    def sync_navigation(self) -> None:
+        """把已建成的桥梁与道路同步到寻路系统。"""
+        bridges = [
+            (row["x"], row["y"]) for row in self.db.query("SELECT x,y FROM built_bridges")
+        ]
+        roads = [
+            (row["x1"], row["y1"], row["x2"], row["y2"])
+            for row in self.db.query("SELECT x1,y1,x2,y2 FROM built_roads")
+        ]
+        self.registry.navigation.sync_built(bridges, roads)
+
     def _upgrade_state(self) -> None:
         """给旧存档补齐住宅、人格倾向和初始背包。"""
         if self.db.scalar("SELECT COUNT(*) FROM houses") == 0:
             self._seed_houses()
         self._seed_facilities()
+        self._seed_build_sites()
+        self.sync_navigation()
+        if self.db.scalar("SELECT COUNT(*) FROM resource_nodes") == 0:
+            self.systems["resources"].seed_initial()
         base_inventory = self.registry.rules.get("initial_inventory", {})
         for row in self.db.query("SELECT id,personality FROM agents"):
             agent_id = int(row["id"])
@@ -205,11 +240,7 @@ class World:
             self.db.execute(
                 "INSERT INTO plots(grow_need) VALUES(?)", (int(registry.rules["seed_growth_ticks"]),)
             )
-        for node in registry.resource_nodes:
-            self.db.execute(
-                "INSERT INTO resource_nodes(kind,item,amount,max_amount,regen) VALUES(?,?,?,?,?)",
-                (node["kind"], node["item"], node["amount"], node["max"], node["regen"]),
-            )
+        self.systems["resources"].seed_initial()
 
     # ---------- 通用工具 ----------
     def tick(self) -> int:
@@ -328,6 +359,9 @@ class World:
             "label": str(order.get("label", "发展人口")),
             "reason": str(order.get("reason", ""))[:200],
             "tick": self.tick(), "mayor_id": self.mayor_id(),
+            "order_kind": str(order.get("order_kind", "governance")),
+            "target_x": order.get("target_x"), "target_y": order.get("target_y"),
+            "target_kind": order.get("target_kind"),
         }
         self.set_world_value("governance_order", json.dumps(clean, ensure_ascii=False))
         self.log("镇务", clean["label"], clean["reason"])
@@ -504,9 +538,234 @@ class World:
                 "INSERT INTO built_roads(x1,y1,x2,y2,built_tick) VALUES(?,?,?,?,?)",
                 (*road, self.tick()),
             )
+            self.registry.navigation.add_road(road)
         self.log("科研", "开设分店",
                  f"{site['label']} 建成（{kind}），全镇产能系数 {self.facility_multiplier(kind):.2f}")
         return True
+
+    def _site(self, site_key: str) -> Optional[Dict[str, Any]]:
+        row = self.db.one("SELECT * FROM build_sites WHERE site_key=?", (site_key,))
+        if row:
+            try:
+                road = json.loads(row["road"] or "[]")
+            except (TypeError, ValueError):
+                road = []
+            return {
+                "key": row["site_key"], "kind": row["kind"], "label": row["label"],
+                "x": int(row["x"]), "y": int(row["y"]), "color": row["color"], "road": road,
+            }
+        site = next(
+            (s for s in self.registry.science.get("expansion_sites", [])
+             if s["key"] == site_key), None
+        )
+        return {**site, "key": site["key"]} if site else None
+
+    def _site_color(self, kind: str) -> str:
+        loc = self.registry.locations.get(kind)
+        if loc:
+            return loc.color
+        site = next(
+            (s for s in self.registry.science.get("expansion_sites", [])
+             if s["kind"] == kind), None
+        )
+        return site.get("color", "#8250df") if site else "#8250df"
+
+    def _occupied_tiles(self) -> set:
+        tiles = set()
+        for raw in self.registry.map_config.get("locations", {}).values():
+            tiles.add((int(raw["x"]), int(raw["y"])))
+        for table in ("houses", "facilities", "resource_nodes"):
+            for row in self.db.query(f"SELECT x,y FROM {table}"):
+                tiles.add((int(row["x"]), int(row["y"])))
+        for plot in self.db.query("SELECT id FROM plots"):
+            loc = self.plot_location(int(plot["id"]))
+            tiles.add((int(loc["x"]), int(loc["y"])))
+        return tiles
+
+    def _plan_road(self, x: int, y: int) -> List[List[int]]:
+        """从新场所向最近道路规划一条逐格通路，并压成轴对齐线段。"""
+        nav = self.registry.navigation
+        limit = max(4, int(self.registry.science.get("road_plan_limit", 24)))
+        target = nav.route_to_road((x, y), limit)
+        if target is None:
+            return []
+        path = nav.route((x, y), target)
+        if len(path) < 2:
+            return []
+        segments: List[List[int]] = []
+        start = path[0]
+        axis = None
+        for index in range(1, len(path)):
+            prev, cur = path[index - 1], path[index]
+            next_axis = "x" if prev[1] == cur[1] else "y" if prev[0] == cur[0] else None
+            if next_axis != axis:
+                if axis is not None:
+                    segments.append([start[0], start[1], prev[0], prev[1]])
+                start, axis = prev, next_axis
+        segments.append([start[0], start[1], path[-1][0], path[-1][1]])
+        return [s for s in segments if s[0] != s[2] or s[1] != s[3]]
+
+    def _available_builder(self) -> Optional[Any]:
+        return self.db.one(
+            "SELECT * FROM agents WHERE alive=1 AND temporary=0 AND project_id IS NULL "
+            "AND profession IN ('gatherer','farmer','craftsman') ORDER BY skill DESC LIMIT 1"
+        )
+
+    def issue_build_order(self, kind: str, x: Any, y: Any, place_kind: Optional[str] = None,
+                          label: Optional[str] = None, auto: bool = False) -> Dict[str, Any]:
+        """镇长发布开荒或修桥指令；返回带 ok/message 的结果供 API 与前端使用。"""
+        result: Dict[str, Any] = {"ok": False, "message": "", "project_id": None, "x": None, "y": None}
+        mayor = self.mayor()
+        if not mayor or not mayor["alive"]:
+            result["message"] = "当前没有在任镇长，无法发布建设指令。"
+            return result
+        try:
+            x, y = int(x), int(y)
+        except (TypeError, ValueError):
+            result["message"] = "坐标无效。"
+            return result
+        nav = self.registry.navigation
+        config = self.registry.science
+
+        if kind == "bridge":
+            point = nav.nearest_river_tile((x, y), 6)
+            if not point:
+                result["message"] = "附近没有可修桥的河段，请靠近河道点击。"
+                return result
+            bx, by = point
+            if self.db.scalar("SELECT COUNT(*) FROM built_bridges WHERE x=? AND y=?", (bx, by)):
+                result["message"] = "此处已有桥梁。"
+                return result
+            active = self.db.scalar(
+                "SELECT COUNT(*) FROM projects WHERE site_key=? AND status='active'",
+                (f"bridge-{bx}-{by}",)
+            )
+            if active:
+                result["message"] = "此处桥梁已在施工中。"
+                return result
+            gold_cost = max(0, int(config.get("bridge_gold", 20)))
+            science_cost = max(0, int(config.get("bridge_science", 8)))
+            wood_cost = max(0, int(config.get("bridge_wood", 4)))
+            if self.gold() < gold_cost or self.science() < science_cost or self.qty("wood") < wood_cost:
+                result["message"] = (
+                    f"修桥需要 {gold_cost} 金、{science_cost} 科研点与 {wood_cost} 木材。"
+                )
+                return result
+            worker = self._available_builder()
+            if not worker:
+                result["message"] = "没有空闲的采集者、农民或工匠可以施工。"
+                return result
+            self.adjust_gold(-gold_cost)
+            self.adjust_science(-science_cost)
+            self.add("wood", -wood_cost)
+            site = {
+                "key": f"bridge-{bx}-{by}", "kind": "bridge",
+                "label": f"桥梁 ({bx},{by})", "x": bx, "y": by, "road": [],
+            }
+            self.db.execute(
+                "INSERT INTO build_sites(site_key,kind,label,x,y,color,road,created_tick) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (site["key"], "bridge", site["label"], bx, by, "#b8834a", "[]", self.tick()),
+            )
+            project_id = self.create_project(site, int(worker["id"]))
+            if not project_id:
+                self.db.execute("DELETE FROM build_sites WHERE site_key=?", (site["key"],))
+                self.adjust_gold(gold_cost)
+                self.adjust_science(science_cost)
+                self.add("wood", wood_cost)
+                result["message"] = "施工调度失败，请稍后再试。"
+                return result
+            self.issue_order({
+                "priority": "build", "label": f"修桥·({bx},{by})",
+                "reason": f"镇长下令在河道 ({bx},{by}) 修建桥梁，打通两岸交通。",
+                "order_kind": "bridge", "target_x": bx, "target_y": by,
+            })
+            self.log("镇务", "修桥令",
+                     f"镇长下令在 ({bx},{by}) 修桥，耗 {gold_cost} 金、{science_cost} 科研、{wood_cost} 木材。")
+            result.update(ok=True, message=f"修桥令已下达：({bx},{by})", project_id=project_id,
+                          x=bx, y=by)
+            return result
+
+        if kind == "reclaim":
+            allowed = set(config.get("facility_kinds", [])) | set(self.registry.locations)
+            place_kind = place_kind if place_kind in allowed else "field"
+            if not nav.passable((x, y)) or self.registry.terrain.kind_at(x, y) in ("water", "rock"):
+                result["message"] = "此处是水域或险地，不适合开荒建设。"
+                return result
+            occupied = self._occupied_tiles()
+            if any((x + dx, y + dy) in occupied for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                result["message"] = "此处已有建筑或资源点，请选择空地。"
+                return result
+            gold_cost = max(0, int(config.get("build_gold", config.get("expansion_gold", 25))))
+            science_cost = max(0, int(config.get("build_science", config.get("expansion_science", 12))))
+            if self.gold() < gold_cost or self.science() < science_cost:
+                result["message"] = (
+                    f"开荒需要 {gold_cost} 金与 {science_cost} 科研点。"
+                )
+                return result
+            worker = self._available_builder()
+            if not worker:
+                result["message"] = "没有空闲的采集者、农民或工匠可以开荒。"
+                return result
+            road = self._plan_road(x, y)
+            site_key = f"site-{self.tick()}-{random.randint(100, 999)}"
+            title = label or f"新{self.registry.locations.get(place_kind).label if place_kind in self.registry.locations else place_kind}"
+            self.db.execute(
+                "INSERT INTO build_sites(site_key,kind,label,x,y,color,road,created_tick) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (site_key, place_kind, title, x, y, self._site_color(place_kind),
+                 json.dumps(road, separators=(",", ":")), self.tick()),
+            )
+            self.adjust_gold(-gold_cost)
+            self.adjust_science(-science_cost)
+            site = {
+                "key": site_key, "kind": place_kind, "label": title,
+                "x": x, "y": y, "road": road,
+            }
+            project_id = self.create_project(site, int(worker["id"]))
+            if not project_id:
+                self.db.execute("DELETE FROM build_sites WHERE site_key=?", (site_key,))
+                self.adjust_gold(gold_cost)
+                self.adjust_science(science_cost)
+                result["message"] = "施工调度失败，请稍后再试。"
+                return result
+            note = "已接入道路" if road else "地处偏远，暂未接入道路"
+            self.issue_order({
+                "priority": "build", "label": f"开荒·{title}",
+                "reason": f"镇长下令在 ({x},{y}) 建设{title}，{note}。",
+                "order_kind": "reclaim", "target_x": x, "target_y": y,
+                "target_kind": place_kind,
+            })
+            self.log("镇务", "开荒令",
+                     f"镇长下令在 ({x},{y}) 建设{title}，耗 {gold_cost} 金、{science_cost} 科研点，{note}。")
+            result.update(ok=True, message=f"开荒令已下达：{title} ({x},{y})",
+                          project_id=project_id, x=x, y=y)
+            return result
+
+        result["message"] = "未知的建设指令。"
+        return result
+
+    def suggest_bridge_sites(self, limit: int = 5) -> List[Dict[str, Any]]:
+        """根据河道位置推荐适合修桥的地点，结果按 tick 与桥梁数量缓存。"""
+        keys = (self.tick() // 10, int(self.db.scalar("SELECT COUNT(*) FROM built_bridges") or 0), limit)
+        if self._bridge_hint_cache["key"] == keys:
+            return self._bridge_hint_cache["value"]
+        suggestions = self.registry.terrain.bridge_sites(limit=limit, center=(24, 16))
+        for site in suggestions:
+            site["built"] = bool(self.db.scalar(
+                "SELECT COUNT(*) FROM built_bridges WHERE ABS(x-?)<=2 AND ABS(y-?)<=2",
+                (site["x"], site["y"]),
+            ))
+        self._bridge_hint_cache = {"key": keys, "value": suggestions}
+        return suggestions
+
+    def node_location(self, node: Any) -> Dict[str, Any]:
+        raw = self.registry.location(node["kind"] if "kind" in node else "home")
+        return {
+            "key": raw["key"], "x": node["x"], "y": node["y"],
+            "label": f"{raw['label']}·{node['item']}#{node['id']}",
+            "color": raw["color"], "desc": raw["desc"],
+        }
 
     def project_for(self, agent: Any) -> Optional[Any]:
         project_id = agent["project_id"] if "project_id" in agent.keys() else None
@@ -520,62 +779,82 @@ class World:
         worker = self.db.one("SELECT * FROM agents WHERE id=? AND alive=1", (worker_id,))
         if not worker or self.project_for(worker):
             return None
-        required = max(1, int(self.registry.science.get("construction_required", 4)))
+        is_bridge = site["kind"] == "bridge"
+        required = max(1, int(
+            self.registry.science.get("bridge_required", 3) if is_bridge
+            else self.registry.science.get("construction_required", 4)
+        ))
         cursor = self.db.execute(
             "INSERT INTO projects(site_key,kind,label,worker_id,required,created_tick) "
             "VALUES(?,?,?,?,?,?)",
             (site["key"], site["kind"], site["label"], worker_id, required, self.tick()),
         )
         project_id = int(cursor.lastrowid)
+        action = "修桥" if is_bridge else "开荒"
         self.db.execute(
             "UPDATE agents SET project_id=?,task=? WHERE id=?",
-            (project_id, f"开荒·{site['label']}", worker_id),
+            (project_id, f"{action}·{site['label']}", worker_id),
         )
-        self.log("建设", "开荒", f"{worker['name']} 被派往开荒：{site['label']}")
+        self.log("建设", action, f"{worker['name']} 被派往{action}：{site['label']}")
         self.remember(worker_id, "construction", site["key"],
-                      f"受镇长派遣开荒 {site['label']}，需 {required} 个工时。", 6)
+                      f"受镇长派遣{action} {site['label']}，需 {required} 个工时。", 6)
         return project_id
 
     def _complete_project(self, project: Any) -> None:
-        site = next(
-            (s for s in self.registry.science.get("expansion_sites", [])
-             if s["key"] == project["site_key"]), None
-        )
+        site = self._site(project["site_key"])
         if not site:
             return
-        self.db.execute(
-            "INSERT INTO facilities(site_key,kind,label,x,y,level,branch,built_tick) "
-            "VALUES(?,?,?,?,?,1,1,?)",
-            (site["key"], site["kind"], site["label"], site["x"], site["y"], self.tick()),
-        )
-        road = site.get("road")
-        if road:
+        if site["kind"] == "bridge":
             self.db.execute(
-                "INSERT INTO built_roads(x1,y1,x2,y2,built_tick) VALUES(?,?,?,?,?)",
-                (*road, self.tick()),
+                "INSERT INTO built_bridges(x,y,built_tick) VALUES(?,?,?)",
+                (site["x"], site["y"], self.tick()),
             )
+            self.registry.navigation.add_bridge((site["x"], site["y"]))
+            self.log("建设", "桥梁", f"{site['label']} 建成，河流两岸恢复通行。")
+        else:
+            self.db.execute(
+                "INSERT INTO facilities(site_key,kind,label,x,y,level,branch,built_tick) "
+                "VALUES(?,?,?,?,?,1,1,?)",
+                (site["key"], site["kind"], site["label"], site["x"], site["y"], self.tick()),
+            )
+            roads = site.get("road") or []
+            for road in roads:
+                if len(road) < 4:
+                    continue
+                self.db.execute(
+                    "INSERT INTO built_roads(x1,y1,x2,y2,built_tick) VALUES(?,?,?,?,?)",
+                    (*road[:4], self.tick()),
+                )
+                self.registry.navigation.add_road(road[:4])
+            self.log("建设", "新场所",
+                     f"{site['label']} 建成，{site['kind']} 产能系数 "
+                     f"{self.facility_multiplier(site['kind']):.2f}"
+                     + ("，已接入道路" if roads else "（尚未接入道路）"))
         self.db.execute("UPDATE projects SET status='done' WHERE id=?", (project["id"],))
         self.db.execute(
             "UPDATE agents SET project_id=NULL,task='' WHERE project_id=?", (project["id"],)
         )
-        self.log("建设", "新场所",
-                 f"{site['label']} 建成并接入道路，{site['kind']} 产能系数 "
-                 f"{self.facility_multiplier(site['kind']):.2f}")
 
     def advance_project(self, agent: Any) -> str:
         project = self.project_for(agent)
         if not project:
             return "无建设任务"
-        site = next(
-            (s for s in self.registry.science.get("expansion_sites", [])
-             if s["key"] == project["site_key"]), None
-        )
+        site = self._site(project["site_key"])
         if not site:
             return "工地不存在"
         target = {
             "key": site["key"], "label": site["label"],
             "x": site["x"], "y": site["y"],
         }
+        if site["kind"] == "bridge":
+            nav = self.registry.navigation
+            x, y = site["x"], site["y"]
+            bank = next(
+                ((x + dx, y + dy) for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1))
+                 if nav.passable((x + dx, y + dy))), None
+            )
+            if bank:
+                target = {**target, "x": bank[0], "y": bank[1]}
         if not self.ensure_at("agents", agent, target):
             return "前往工地"
         new_progress = int(project["progress"]) + 1
@@ -585,8 +864,9 @@ class World:
         if new_progress >= int(project["required"]):
             self._complete_project(project)
             return "建设完工"
-        self.log(agent["name"], "开荒", f"{site['label']} 进度 {new_progress}/{project['required']}")
-        return "开荒"
+        action = "修桥" if site["kind"] == "bridge" else "开荒"
+        self.log(agent["name"], action, f"{site['label']} 进度 {new_progress}/{project['required']}")
+        return action
 
     def expand_town(self) -> None:
         config = self.registry.science
@@ -1344,6 +1624,7 @@ class World:
             self.initialize()
         self.set_world_value("tick", str(self.tick() + 1))
         self.systems["climate"].update()
+        self.systems["resources"].update()
         self.systems["economy"].update()
         self.systems["agents"].update()
         self.systems["animals"].update()

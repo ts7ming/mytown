@@ -115,9 +115,13 @@ class SnapshotSystem(System):
 
         nodes = []
         for node in self._rows(
-            "SELECT kind,item,amount,max_amount FROM resource_nodes ORDER BY id"
+            "SELECT id,kind,item,amount,max_amount,x,y,empty_ticks FROM resource_nodes ORDER BY id"
         ):
-            nodes.append({**node, "label": world.label(node["item"]), **world.location(node["kind"])})
+            raw = world.location(node["kind"])
+            nodes.append({
+                **node, "label": world.label(node["item"]),
+                "color": raw["color"], "desc": raw["desc"],
+            })
 
         prices = [
             {
@@ -140,8 +144,8 @@ class SnapshotSystem(System):
         ]
 
         facility_colors = {name: loc.color for name, loc in registry.locations.items()}
-        for site in registry.science.get("expansion_sites", []):
-            facility_colors[site["key"]] = site.get("color", "#8250df")
+        for row in self._rows("SELECT site_key,color FROM build_sites"):
+            facility_colors[row["site_key"]] = row["color"]
         facilities = [
             {
                 **dict(row),
@@ -164,8 +168,12 @@ class SnapshotSystem(System):
             )
         ]
         built_roads = self._rows("SELECT * FROM built_roads ORDER BY id")
+        built_bridges = self._rows("SELECT * FROM built_bridges ORDER BY id")
         road_tiles = set(registry.navigation.roads)
         road_tiles.update(segment_tiles(built_roads))
+        terrain_data = registry.terrain.snapshot()
+        home = registry.locations.get("home")
+        center = {"x": home.x, "y": home.y} if home else {"x": 24, "y": 16}
 
         return {
             "tick": world.tick(),
@@ -181,6 +189,7 @@ class SnapshotSystem(System):
             "facilities": facilities,
             "projects": projects,
             "built_roads": built_roads,
+            "built_bridges": built_bridges,
             "requests": requests,
             "souls": world.soul_names(),
             "agent_souls": {
@@ -195,8 +204,18 @@ class SnapshotSystem(System):
             "map": {
                 "width": int(registry.map_config["width"]),
                 "height": int(registry.map_config["height"]),
+                "unbounded": True,
+                "center": center,
+                "terrain": terrain_data,
                 "river": registry.map_config.get("river", []),
-                "bridges": registry.map_config.get("bridges", []),
+                "river_tiles": terrain_data["river_tiles"],
+                "bridges": [
+                    {"x": int(bridge["x"]), "y": int(bridge["y"])}
+                    for bridge in registry.map_config.get("bridges", [])
+                ] + [
+                    {"x": row["x"], "y": row["y"]} for row in built_bridges
+                ],
+                "bridge_suggestions": world.suggest_bridge_sites(),
                 "roads": [
                     {"x": x, "y": y} for x, y in sorted(road_tiles)
                 ],

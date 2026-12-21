@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .config import load_config
 from .navigation import Navigation
+from .terrain import Terrain
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class Registry:
         self.population = world["population"]
         self.plots = int(self.rules["plots"])
         self.resource_nodes = world["resource_nodes"]
+        self.resources = world.get("resources", {})
         self.initial_warehouse = self.rules["initial_warehouse"]
         self.houses = self.map_config.get("houses", [])
 
@@ -149,7 +151,8 @@ class Registry:
             self.locations[key] = LocationDef(
                 key, raw["label"], raw["x"], raw["y"], raw["color"], raw.get("desc", "")
             )
-        self.navigation = Navigation(self.map_config)
+        self.terrain = Terrain(self.map_config)
+        self.navigation = Navigation(self.map_config, self.terrain)
         self.navigation.validate(self.map_config["locations"])
 
     @classmethod

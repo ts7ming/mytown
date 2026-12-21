@@ -70,6 +70,13 @@ class WorldApp:
         with self.lock:
             return self.world.mind.set_model(model)
 
+    def issue_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self.lock:
+            return self.world.issue_build_order(
+                str(payload.get("kind", "")), payload.get("x"), payload.get("y"),
+                payload.get("place_kind"), payload.get("label"),
+            )
+
     def model_health(self) -> Dict[str, Any]:
         """探测 Ollama 服务健康状态与可用模型，供后台面板展示。"""
         config = self.world.registry.mind.get("ollama", {})
@@ -180,6 +187,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"model": model, "updated": updated})
             except (KeyError, TypeError, ValueError):
                 self._json({"error": "model is required"}, 400)
+        elif path == "/api/order":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                self._json(self.app.issue_order(payload))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
         else:
             self._json({"error": "not found"}, 404)
 

@@ -130,7 +130,7 @@ def gather(world: Any, agent: sqlite3.Row) -> str:
     if preferred:
         nodes = preferred
     node = min(nodes, key=lambda n: (world.total_item(n["item"]), n["id"]))
-    if not world.ensure_at("agents", agent, world.location(node["kind"])):
+    if not world.ensure_at("agents", agent, world.node_location(node)):
         return "前往采集点"
     amount = min(
         max(1, int((3 + _bonus(world, agent)) * world.facility_multiplier(node["kind"]))),

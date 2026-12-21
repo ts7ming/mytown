@@ -34,9 +34,29 @@
           <button id="zoom-out" class="ghost" type="button">缩小</button>
           <button id="view-reset" class="ghost" type="button">复位</button>
           <label>聚焦 <select id="focus-target"><option value="">选择场所</option></select></label>
-          <span class="map-hint">拖拽移动 · 滚轮缩放 · 点击查看详情</span>
+          <span class="build-sep"></span>
+          <select id="build-kind" title="新场所类型">
+            <option value="field">农田</option>
+            <option value="kitchen">厨房</option>
+            <option value="workshop">工坊</option>
+            <option value="market">市集</option>
+            <option value="school">学堂</option>
+            <option value="lab">实验室</option>
+            <option value="pasture">牧场</option>
+            <option value="tree">树林</option>
+            <option value="water_well">水井</option>
+            <option value="ore_vein">矿脉</option>
+            <option value="tavern">酒馆</option>
+            <option value="teahouse">茶馆</option>
+            <option value="theater">戏台</option>
+            <option value="chess_garden">棋亭</option>
+          </select>
+          <button id="tool-reclaim" class="ghost" type="button">开荒</button>
+          <button id="tool-bridge" class="ghost" type="button">修桥</button>
+          <span class="map-hint">拖拽移动 · 滚轮缩放 · 镇长点击地图下达指令</span>
         </div>
         <canvas id="world" width="960" height="576"></canvas>
+        <div id="map-toast" class="map-toast" hidden></div>
         <div id="focus-card" class="focus-card" hidden></div>
       </div>
       <div class="legend" id="legend"></div>

@@ -29,7 +29,7 @@ python run.py --cli --ticks 300 --quiet
 
 所有世界规则都在 `config/` 中：
 
-- `world.json`：地图尺寸、场所坐标、河流、桥梁与道路、气候、市场、人口、休息与 Ollama 灵魂规则
+- `world.json`：地形种子与阈值、镇区场所坐标、河流与道路、开荒/修桥造价、资源刷新规则、气候、市场、人口与 Ollama 灵魂规则
 - `items.json`：元素、物品、工具配方与元素配方
 - `professions.json`：职业、性格、爱好、偏好与姓名池
 - `creatures.json`：动物定义与初始动物
@@ -43,8 +43,10 @@ python run.py --cli --ticks 300 --quiet
   - `souls/`：灵魂实现，内置规则灵魂 `rule` 与本地 Ollama 灵魂 `ollama`
   - `registry.py`：配置注册表与类型化定义
   - `db.py`：SQLite 持久化与迁移
-  - `world.py`：世界门面与调度
-  - `systems/`：气候、经济、心智、居民、动物、人口、快照与行为系统
+  - `terrain.py`：确定性程序化地形、河流延伸与桥位推荐
+  - `navigation.py`：无边界网格通行判定与 A* 寻路
+  - `world.py`：世界门面、镇长建设指令与调度
+  - `systems/`：气候、资源、经济、心智、居民、动物、人口、快照与行为系统
 - `web/`：前端
   - `index.html`：页面骨架
   - `css/style.css`：浅色主题与像素缩放样式
@@ -61,6 +63,7 @@ python run.py --cli --ticks 300 --quiet
 - `POST /api/resume`：恢复世界推进
 - `POST /api/soul`：切换某个居民的灵魂，JSON 体为 `{"agent_id": 1, "soul": "rule"}`
 - `POST /api/model`：切换 Ollama 模型，JSON 体为 `{"model": "deepseek-r1:1.5b"}`
+- `POST /api/order`：镇长发布建设指令。开荒：`{"kind":"reclaim","x":30,"y":14,"place_kind":"field"}`；修桥：`{"kind":"bridge","x":24,"y":17}`。返回 `{"ok":true,"message":"...","project_id":1}`
 
 ## 接入本地 Ollama
 
@@ -118,7 +121,10 @@ python run.py --cli --ticks 300 --quiet
 - 娱乐场所、设备消耗与情绪反馈
 - 季节、天气、资源再生与市场价格波动
 - 人物感知、可执行操作、近期记忆与可插拔灵魂接口
-- 48×32 大地图、2x2 格场所地块、横穿小镇的河流与 4 座桥梁
+- 程序化随机地形：平地、森林、岩石与湖泊由种子确定性生成，地图向外无限延伸，可自由拖拽探索
+- 河流向地图两端自然延伸；桥梁与道路可在运行时扩建，并立即纳入 A* 寻路
+- 镇长可在地图工具栏选择场所类型并点击空地发布开荒令，也可在河道附近发布修桥令；地图上的金色「桥」标记是推荐桥位
+- 资源点拥有坐标：水源靠近水域、矿脉位于岩层，枯竭后消失，荒野中会随机刷新新资源点
 - 道路规划与 A* 寻路：河流不可通行，人物和动物跨河必须走桥，移动过程逐格沿路径推进
 - 本地 Ollama 灵魂，默认仅镇长使用，模型 `qwen2.5:7b`，可运行时切换
 - 像素风 Canvas 动画、场所招牌、人物/场所悬停简介

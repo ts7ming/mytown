@@ -151,9 +151,10 @@ function renderDashboard(s) {
       esc(f.label), esc(f.kind), f.level, f.branch ? '是' : '本店',
       `${f.x},${f.y}`, Number(f.multiplier).toFixed(2),
     ]));
-  renderTable($('projects'), ['#', '工地', '负责人', '进度', '状态', '开工'],
+  renderTable($('projects'), ['#', '工地', '类型', '负责人', '进度', '状态', '开工'],
     (s.projects || []).map(p => [
-      p.id, esc(p.label), esc(p.worker_name), `${p.progress}/${p.required}`,
+      p.id, esc(p.label), p.kind === 'bridge' ? '修桥' : '开荒',
+      esc(p.worker_name), `${p.progress}/${p.required}`,
       p.status === 'active' ? '<span class="alive">施工中</span>' : '<span class="tag">完成</span>',
       p.created_tick,
     ]));
@@ -184,8 +185,10 @@ function renderDashboard(s) {
   renderTable($('plots'), ['#', '作物', '生长', '水分'],
     s.plots.map(p => [p.id, p.crop || '<span class="tag">空地</span>', `${p.growth}/${p.grow_need}`, p.water]));
 
-  renderTable($('nodes'), ['类型', '产出', '存量'],
-    s.resource_nodes.map(n => [n.kind, n.label, `${n.amount}/${n.max_amount}`]));
+  renderTable($('nodes'), ['类型', '产出', '存量', '坐标'],
+    s.resource_nodes.map(n => [
+      n.kind, n.label, `${n.amount}/${n.max_amount}`, `${Math.round(n.x)},${Math.round(n.y)}`,
+    ]));
 
   $('events').innerHTML = eventItems(s.events) || '<li class="tag">暂无事件</li>';
   $('trades').innerHTML = s.trades.map(t =>

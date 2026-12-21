@@ -1,6 +1,7 @@
 """世界系统模块集合。"""
 from .core import StaticDataSystem
 from .climate import ClimateSystem
+from .resources import ResourceSystem
 from .economy import EconomySystem
 from .mind import MindSystem
 from .agents import AgentSystem
@@ -9,6 +10,6 @@ from .population import PopulationSystem
 from .snapshot import SnapshotSystem
 
 __all__ = [
-    "StaticDataSystem", "ClimateSystem", "EconomySystem", "MindSystem",
+    "StaticDataSystem", "ClimateSystem", "ResourceSystem", "EconomySystem", "MindSystem",
     "AgentSystem", "AnimalSystem", "PopulationSystem", "SnapshotSystem",
 ]

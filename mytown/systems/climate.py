@@ -39,8 +39,6 @@ class ClimateSystem(System):
             self.world.log("世界", "气候变化", f"{season} · {weather}（{element}）")
 
         db = self.world.db
-        regen = max(0, round(float(self._season_effect().get("regen", 1.0))))
-        db.execute("UPDATE resource_nodes SET amount = MIN(max_amount, amount + ?)", (regen,))
         water_delta = int(self._weather_effect().get("water", 0))
         growth = max(0, 1 + int(self._season_effect().get("growth", 0))
                      + int(self._weather_effect().get("growth", 0)))

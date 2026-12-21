@@ -60,6 +60,21 @@ CREATE TABLE IF NOT EXISTS built_roads (
     x2 INTEGER NOT NULL, y2 INTEGER NOT NULL,
     built_tick INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS built_bridges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x INTEGER NOT NULL, y INTEGER NOT NULL,
+    built_tick INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS build_sites (
+    site_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    color TEXT NOT NULL DEFAULT '#8250df',
+    road TEXT NOT NULL DEFAULT '[]',
+    created_tick INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     site_key TEXT NOT NULL,
@@ -134,7 +149,9 @@ CREATE TABLE IF NOT EXISTS plots (
 CREATE TABLE IF NOT EXISTS resource_nodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL, item TEXT NOT NULL, amount INTEGER NOT NULL,
-    max_amount INTEGER NOT NULL, regen INTEGER NOT NULL
+    max_amount INTEGER NOT NULL, regen INTEGER NOT NULL,
+    x REAL NOT NULL DEFAULT 10, y REAL NOT NULL DEFAULT 6,
+    empty_ticks INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS market_prices (
     item TEXT PRIMARY KEY, base_price REAL NOT NULL, current_price REAL NOT NULL
@@ -248,6 +265,14 @@ class Database:
             for column, definition in additions + SPATIAL_COLUMNS:
                 if column not in columns:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        node_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(resource_nodes)")}
+        for column, definition in (
+            ("x", "REAL NOT NULL DEFAULT 10"),
+            ("y", "REAL NOT NULL DEFAULT 6"),
+            ("empty_ticks", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in node_columns:
+                self.conn.execute(f"ALTER TABLE resource_nodes ADD COLUMN {column} {definition}")
         self.conn.commit()
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:

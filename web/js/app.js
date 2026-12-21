@@ -2,6 +2,45 @@ const mapView = new MapView($('world'));
 let running = true;
 let adminMode = false;
 let modelHealth = null;
+let buildTool = null;
+let toastTimer = null;
+
+function showToast(message, type = '') {
+  const box = $('map-toast');
+  if (!box) return;
+  box.textContent = message;
+  box.className = 'map-toast' + (type ? ' ' + type : '');
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 3600);
+}
+
+function setBuildTool(tool) {
+  buildTool = tool;
+  mapView.tool = tool;
+  $('tool-reclaim').classList.toggle('active', tool === 'reclaim');
+  $('tool-bridge').classList.toggle('active', tool === 'bridge');
+  if (tool === 'reclaim') showToast('开荒指令：点击地图空地建设所选场所。');
+  else if (tool === 'bridge') showToast('修桥指令：点击河道附近，由镇长选择最近合适位置。');
+}
+
+async function handleToolClick(tool, x, y) {
+  const payload = tool === 'reclaim'
+    ? { kind: 'reclaim', x, y, place_kind: $('build-kind').value }
+    : { kind: 'bridge', x, y };
+  try {
+    const response = await fetch('/api/order', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    showToast(data.message || (data.ok ? '指令已下达' : '指令失败'), data.ok ? 'success' : 'error');
+  } catch (e) {
+    showToast('网络错误，指令未送达', 'error');
+  }
+  refresh();
+}
+mapView.onToolClick = handleToolClick;
 
 function render(s) {
   $('world-name').textContent = s.world_name || 'mytown';
@@ -90,8 +129,13 @@ $('zoom-in').onclick = () => mapView.zoomBy(1.2);
 $('zoom-out').onclick = () => mapView.zoomBy(1 / 1.2);
 $('view-reset').onclick = () => {
   mapView.camera.zoom = 1;
-  mapView.focusOn(mapView.state.map.width / 2, mapView.state.map.height / 2);
+  const center = mapView.state?.map.center || {
+    x: mapView.state.map.width / 2, y: mapView.state.map.height / 2,
+  };
+  mapView.focusOn(center.x, center.y + 1);
 };
+$('tool-reclaim').onclick = () => setBuildTool(buildTool === 'reclaim' ? null : 'reclaim');
+$('tool-bridge').onclick = () => setBuildTool(buildTool === 'bridge' ? null : 'bridge');
 function focusAgent(agentId) {
   const agent = mapView.state?.agents.find(a => a.id === Number(agentId));
   if (!agent) return;
