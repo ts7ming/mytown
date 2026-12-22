@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SimulationEngine } from '../assets/mytown/sim/engine.ts';
+import { OpenAIClient } from '../assets/mytown/sim/openai.ts';
 import { extractJson } from '../assets/mytown/sim/ollama.ts';
 import { mergeSettings } from '../assets/mytown/sim/settings.ts';
 import type { LLMResult, SimSettings } from '../assets/mytown/sim/types.ts';
 
 class FakeClient {
+  readonly provider = 'ollama' as const;
+  readonly model = 'fake-model';
   calls: Array<[string, string]> = [];
   async chat(system: string, user: string): Promise<LLMResult> {
     this.calls.push([system, user]);
@@ -116,4 +119,78 @@ test('状态恢复', async () => {
   restored.restore(snapshot as unknown as Record<string, unknown>);
   assert.equal(restored.state!.name, '沧澜岛');
   assert.equal(restored.state!.tick, 0);
+});
+
+test('OpenAI 兼容模式：chat/completions 与 models', async () => {
+  const settings = mergeSettings();
+  settings.provider = 'openai';
+  settings.openai.api_key = 'sk-test';
+  settings.openai.model = 'qwen-plus';
+  const client = new OpenAIClient(settings);
+  const originalFetch = globalThis.fetch;
+  const seen: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    seen.push({ url, init });
+    const body = url.endsWith('/chat/completions')
+      ? { choices: [{ message: { content: '```json\n{"ok": true}\n```' } }] }
+      : { data: [{ id: 'qwen-plus' }, { id: 'qwen-max' }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const result = await client.chat('system', 'user');
+    assert.deepEqual(result.data, { ok: true });
+    assert.equal(result.model, 'qwen-plus');
+    assert.ok(seen[0].url.includes('/compatible-mode/v1/chat/completions'));
+    const sent = JSON.parse(String(seen[0].init?.body));
+    assert.equal(sent.model, 'qwen-plus');
+    assert.equal(sent.stream, false);
+    assert.ok((seen[0].init?.headers as Record<string, string>).Authorization.includes('sk-test'));
+
+    const tags = await client.tags();
+    assert.deepEqual(tags.models, ['qwen-max', 'qwen-plus']);
+    assert.ok(seen[1].url.endsWith('/compatible-mode/v1/models'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('OpenAI 兼容模式：reasoning_content 兜底与空内容诊断', async () => {
+  const settings = mergeSettings();
+  settings.provider = 'openai';
+  const client = new OpenAIClient(settings);
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '', reasoning_content: '```json\n{"from": "reasoning"}\n```' } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const result = await client.chat('system', 'user');
+    assert.deepEqual(result.data, { from: 'reasoning' });
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      choices: [{ message: { content: null, reasoning_content: null }, finish_reason: 'length' }],
+      usage: { completion_tokens: 4096 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    await assert.rejects(client.chat('system', 'user'), /finish_reason=length.*completion_tokens=4096/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('运行时切换后端并更新模型', () => {
+  const settings = mergeSettings();
+  settings.provider = 'ollama';
+  settings.openai.model = 'qwen-plus';
+  settings.ollama.model = 'qwen2.5:7b';
+  const engine = new SimulationEngine(settings, new FakeClient());
+  assert.equal(engine.provider, 'ollama');
+  engine.setProvider('openai', 'sk-test');
+  assert.equal(engine.provider, 'openai');
+  assert.equal(engine.model, 'qwen-plus');
+  assert.equal(engine.setModel('qwen-max'), true);
+  assert.equal(engine.model, 'qwen-max');
+  assert.equal(engine.settings.openai.api_key, 'sk-test');
+  assert.equal(engine.settings.ollama.model, 'qwen2.5:7b');
+  engine.setProvider('ollama');
+  assert.equal(engine.model, 'qwen2.5:7b');
 });

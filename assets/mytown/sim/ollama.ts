@@ -66,6 +66,8 @@ function balancedEnd(text: string, start: number): number {
 }
 
 export class OllamaClient implements LLMClient {
+  readonly provider = 'ollama' as const;
+
   constructor(private readonly settings: SimSettings) {}
 
   get baseUrl(): string {

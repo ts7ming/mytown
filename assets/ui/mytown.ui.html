@@ -34,8 +34,14 @@
     <form class="mt-command" data-ui-part="command-form">
       <input type="text" maxlength="300" placeholder="给镇长下一条指令…" data-ui-part="command-text">
       <button type="submit">传达</button>
-      <input type="text" maxlength="60" placeholder="Ollama 模型" data-ui-part="model-text">
+      <select data-ui-part="provider" title="模型后端">
+        <option value="ollama">Ollama</option>
+        <option value="openai">OpenAI 兼容</option>
+      </select>
+      <input type="text" maxlength="60" placeholder="模型名" data-ui-part="model-text">
       <button type="button" data-ui-part="model-apply">切换</button>
+      <input type="password" maxlength="300" placeholder="API Key（OpenAI 模式）" aria-label="API Key" data-ui-part="api-key">
+      <button type="button" data-ui-part="provider-apply">应用后端</button>
     </form>
   </div>
   <div class="mt-toast" data-ui-part="toast" hidden></div>

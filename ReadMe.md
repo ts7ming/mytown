@@ -1,22 +1,29 @@
 # mytown · 天工引擎版
 
-世界模拟现在运行在**天工引擎（ForgeAX）**中：引擎是世界载体，负责实体、渲染、输入与 UI realm；框架只保证模拟目标——三层灵魂由本地 Ollama 采集信息后生成从原始自然到现代社会的全过程。交互与绘图已适配为引擎原生方式，不再维护独立的 Python HTTP 服务与 Canvas 前端。
+> ## ⚠️ 项目当前不可用（开发中止）
+>
+> 本项目目前**尚未达到可用状态**：创世流程与 OpenAI 兼容接口调用仍存在未解决的问题，浏览器端可能报错或无法推进世界。当前提交仅为阶段性存档，**后续有空再继续开发**。
+>
+> 已知待办见 `dev.md` 的“当前限制与建议的后续方向”。不要将其视为可运行的成品。
+
+世界模拟现在运行在**天工引擎（ForgeAX）**中：引擎是世界载体，负责实体、渲染、输入与 UI realm；框架只保证模拟目标——三层灵魂由 Ollama 或 OpenAI 兼容接口采集信息后生成从原始自然到现代社会的全过程。交互与绘图已适配为引擎原生方式，不再维护独立的 Python HTTP 服务与 Canvas 前端。
 
 历史版本：`v1` 分支（规则驱动）、`v2-python` 分支（Python + Canvas 的大模型驱动版）。
 
 ## 运行
 
-项目是一个 ForgeAX 游戏目录，可直接放到 `forgeax-studio/games/mytown/`，用引擎 SDK（Node ≥ 22、Bun ≥ 1.3、WebGPU）启动：
+项目是 ForgeAX 游戏目录（基于官方 `game-3d` 模板），用 `@forgeax/engine` **稳定版** CLI 启动。前置：Node ≥ 22.13、pnpm、支持 WebGPU 的浏览器。
 
 ```bash
-git clone --recurse-submodules https://github.com/ForgeAX/forgeax-studio.git
-# 将本目录内容放入 forgeax-studio/games/mytown/
-cd forgeax-studio
-bun fx setup
-bun fx start
+npm install -g @forgeax/engine@0.7.1   # 不要用 @next（开发版命令不同且需要 SDK）
+cd d:/BaiduSyncdisk/xProject/mytown
+forgeax project check
+forgeax dev start                      # 打开命令输出的本地地址
 ```
 
-另需本地 Ollama：
+若需新建工程：`forgeax project new mytown --template game-3d`，再把本目录的 `assets/` 与 `forge.json` 覆盖进去（本项目清单与稳定版模板格式一致）。注意：文档站提到的 `forgeax-studio` 仓库目前未公开（GitHub 返回 404），**不要用它克隆**。
+
+需要一个模型后端：默认本地 Ollama，或 OpenAI 兼容接口（如百炼 compatible-mode）。本地 Ollama 安装方式：
 
 ```bash
 ollama pull qwen2.5:7b
@@ -46,6 +53,7 @@ ollama pull qwen2.5:7b
 `assets/mytown/sim/settings.ts` 中的 `DEFAULT_SETTINGS`：
 
 ```ts
+provider: 'ollama',          // 可选 'openai'（OpenAI 兼容模式）
 ollama: {
   base_url: 'http://127.0.0.1:11434',
   model: 'qwen2.5:7b',
@@ -53,6 +61,14 @@ ollama: {
   temperature: 0.2,
   num_predict: 4096,
   think: false,
+},
+openai: {
+  base_url: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+  api_key: '',             // 在 HUD 中填写，不写入代码库
+  model: 'qwen-plus',
+  timeout: 600,
+  temperature: 0.2,
+  max_tokens: 4096,
 },
 simulation: {
   seconds_per_tick: 20,
@@ -65,7 +81,7 @@ simulation: {
 }
 ```
 
-模型可在 HUD 中运行时切换。
+模型与后端可在 HUD 中运行时切换：选择 `Ollama` 或 `OpenAI 兼容`，填写模型名（OpenAI 模式还需 API Key）后点击「切换」与「应用后端」。OpenAI 兼容模式默认指向百炼北京兼容端点 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`，使用标准 `/chat/completions` 与 `/models` 接口。
 
 ## 测试
 

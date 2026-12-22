@@ -1,14 +1,8 @@
 import type { SimSettings } from './types.ts';
+import { LLM_CONFIG } from './llm.config.ts';
 
 export const DEFAULT_SETTINGS: SimSettings = {
-  ollama: {
-    base_url: 'http://127.0.0.1:11434',
-    model: 'qwen2.5:7b',
-    timeout: 600,
-    temperature: 0.2,
-    num_predict: 4096,
-    think: false,
-  },
+  ...structuredClone(LLM_CONFIG),
   simulation: {
     seconds_per_tick: 20,
     minutes_per_tick: 5,
@@ -29,7 +23,9 @@ export function mergeSettings(override?: Partial<SimSettings>): SimSettings {
   const base = structuredClone(DEFAULT_SETTINGS);
   if (!override) return base;
   return {
+    provider: override.provider ?? base.provider,
     ollama: { ...base.ollama, ...(override.ollama ?? {}) },
+    openai: { ...base.openai, ...(override.openai ?? {}) },
     simulation: { ...base.simulation, ...(override.simulation ?? {}) },
     world: { ...base.world!, ...(override.world ?? {}) },
   };

@@ -24,7 +24,7 @@ export const PACKAGE_IDS = Object.freeze({
 /** mytown 模拟插件输出 GUID，由 world.pack.ts 挂载。 */
 export const MYTOWN_PLUGIN_GUID = 'd7bc2de8-0c57-571c-a69c-bf61f3679c70';
 /** mytown HUD 的 UI 资产 GUID，由 ui.pack.ts 加载。 */
-export const MYTOWN_UI_GUID = '019fb7ce-4000-7000-8000-000000000001';
+export const MYTOWN_UI_GUID = '019fb7ce-3600-7000-8000-000000000002';
 
 /** Material identities are derived from the owning Pack namespace and source key. */
 export const STANDARD_ROOT_MATERIAL_GUID = assetGuid(PACKAGE_IDS.materials, 'material/standard-root');

@@ -1,16 +1,29 @@
 {
-  "name": "forgeax-mytown",
-  "version": "1.0.0",
+  "name": "@forgeax/mytown",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "mytown: LLM-driven world simulation hosted by ForgeAX (天工引擎)",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.15.0",
+  "description": "mytown: LLM-driven world simulation hosted by ForgeAX",
+  "scripts": {
+    "dev": "forgeax dev start",
+    "build": "forgeax project build",
+    "package": "forgeax project package",
+    "serve": "forgeax project preview",
+    "preview": "forgeax project preview",
+    "doctor": "forgeax project check",
+    "test": "tsx --test tests/sim.test.ts",
+    "typecheck": "pnpm exec tsc --noEmit"
+  },
   "dependencies": {
-    "@forgeax/engine": "workspace:*"
+    "@forgeax/engine": "0.7.1"
   },
   "devDependencies": {
-    "tsx": "^4.19.0"
-  },
-  "scripts": {
-    "test": "tsx --test tests/sim.test.ts"
+    "@types/node": "20.19.40",
+    "@webgpu/types": "0.1.71",
+    "tsx": "4.23.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
   }
 }

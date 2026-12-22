@@ -1,19 +1,19 @@
 import { defineComponent, defineSystem, FixedUpdate, Time, Update } from '@forgeax/engine/ecs';
 import type { EntityHandle, World } from '@forgeax/engine/ecs';
+import { createPrimitiveMesh } from '@forgeax/engine/geometry';
 import { MeshFilter, MeshRenderer } from '@forgeax/engine/render';
 import { Name, PropagateTransforms, Transform } from '@forgeax/engine/scene';
 import { definePack } from '@forgeax/engine/pack/source';
 import type { Plugin } from '@forgeax/engine/plugin';
 import { ok } from '@forgeax/engine/types';
-import { guidText, PACKAGE_IDS } from '../shared/asset-refs.ts';
+import type { AssetHandle } from '@forgeax/engine/types';
+import { PACKAGE_IDS } from '../shared/asset-refs.ts';
 import { MytownHud, toHudState } from '../shared/mytown-protocol.ts';
 import type { MytownCommand, MytownHudState } from '../shared/mytown-protocol.ts';
 import { SimulationEngine } from './sim/engine.ts';
 import { mergeSettings } from './sim/settings.ts';
 import { TERRAIN_CODES } from './sim/state.ts';
 import type { JsonObject, WorldState } from './sim/types.ts';
-import { townMeshGuid } from './town-geometry.pack.ts';
-import type { TownMeshKey } from './town-geometry.pack.ts';
 
 /** ECS 中标记由模拟同步生成的实体，便于清理与检索。 */
 export const TownEntity = defineComponent('MytownEntity', {
@@ -41,9 +41,11 @@ function hexToTint(hex: string): [number, number, number, number] {
   ];
 }
 
+type MeshKind = 'cube' | 'sphere';
+
 interface DesiredEntity {
   key: string;
-  kind: TownMeshKey;
+  kind: MeshKind;
   label: string;
   pos: [number, number, number];
   scale: [number, number, number];
@@ -64,7 +66,7 @@ function desiredEntities(state: WorldState): DesiredEntity[] {
       const code = (state.map.tiles[y]?.[x] ?? 'g') as keyof typeof TERRAIN_CODES;
       const info = TERRAIN_CODES[code] ?? TERRAIN_CODES.g;
       items.push({
-        key: `tile:${x},${y}`, kind: 'mesh/tile', label: info.label,
+        key: `tile:${x},${y}`, kind: 'cube', label: info.label,
         pos: toWorld(x, y, info.height), scale: [1, 1, 1], tint: hexToTint(info.color),
       });
     }
@@ -72,35 +74,35 @@ function desiredEntities(state: WorldState): DesiredEntity[] {
   for (const r of state.resources) {
     const info = TERRAIN_CODES[(state.map.tiles[r.y]?.[r.x] ?? 'g') as keyof typeof TERRAIN_CODES] ?? TERRAIN_CODES.g;
     items.push({
-      key: `res:${r.id}`, kind: 'mesh/resource', label: r.kind,
+      key: `res:${r.id}`, kind: 'sphere', label: r.kind,
       pos: toWorld(r.x, r.y, info.height + 0.45), scale: [1, 1, 1], tint: hexToTint(r.color),
     });
   }
   for (const p of state.places) {
     const info = TERRAIN_CODES[(state.map.tiles[p.y]?.[p.x] ?? 'g') as keyof typeof TERRAIN_CODES] ?? TERRAIN_CODES.g;
     items.push({
-      key: `place:${p.id}`, kind: 'mesh/place', label: p.label,
+      key: `place:${p.id}`, kind: 'cube', label: p.label,
       pos: toWorld(p.x, p.y, info.height + 0.7), scale: [1, 1, 1], tint: hexToTint(p.color),
     });
   }
   for (const p of state.projects) {
     const info = TERRAIN_CODES[(state.map.tiles[p.y]?.[p.x] ?? 'g') as keyof typeof TERRAIN_CODES] ?? TERRAIN_CODES.g;
     items.push({
-      key: `project:${p.id}`, kind: 'mesh/project', label: p.label,
+      key: `project:${p.id}`, kind: 'cube', label: p.label,
       pos: toWorld(p.x, p.y, info.height + 0.3), scale: [1, 1, 1], tint: [0.85, 0.6, 0.15, 1],
     });
   }
   for (const a of state.animals) {
     const info = TERRAIN_CODES[(state.map.tiles[a.y]?.[a.x] ?? 'g') as keyof typeof TERRAIN_CODES] ?? TERRAIN_CODES.g;
     items.push({
-      key: `animal:${a.id}`, kind: 'mesh/animal', label: a.kind,
+      key: `animal:${a.id}`, kind: 'cube', label: a.kind,
       pos: toWorld(a.x, a.y, info.height + 0.35), scale: [1, 1, 1], tint: hexToTint(a.color),
     });
   }
   state.agents.forEach((a, index) => {
     const info = TERRAIN_CODES[(state.map.tiles[a.y]?.[a.x] ?? 'g') as keyof typeof TERRAIN_CODES] ?? TERRAIN_CODES.g;
     items.push({
-      key: `agent:${a.id}`, kind: 'mesh/agent', label: a.name,
+      key: `agent:${a.id}`, kind: 'cube', label: a.name,
       pos: toWorld(a.x, a.y, info.height + 0.85),
       scale: a.is_mayor ? [1.15, 1.2, 1.15] : [1, 1, 1],
       tint: hexToTint(a.is_user ? '#cf222e' : (a.color === '#57606a' ? AGENT_COLORS[index % AGENT_COLORS.length] : a.color)),
@@ -109,7 +111,8 @@ function desiredEntities(state: WorldState): DesiredEntity[] {
   return items;
 }
 
-function syncEntities(world: World, state: WorldState | null, handles: Map<string, EntityHandle>): void {
+function syncEntities(world: World, state: WorldState | null,
+                      handles: Map<string, EntityHandle>, meshes: Record<MeshKind, AssetHandle<'mesh'>>): void {
   const desired = state ? desiredEntities(state) : [];
   const wanted = new Set(desired.map(item => item.key));
   for (const [key, entity] of handles) {
@@ -119,13 +122,15 @@ function syncEntities(world: World, state: WorldState | null, handles: Map<strin
     }
   }
   for (const item of desired) {
-    const mesh = townMeshGuid(item.kind);
     let entity = handles.get(item.key);
     if (!entity) {
       entity = world.spawn().unwrap();
       world.addComponent(entity, { component: Name, data: { value: item.label } }).unwrap();
       world.addComponent(entity, { component: TownEntity, data: { key: item.key, kind: item.kind } }).unwrap();
-      world.addComponent(entity, { component: MeshFilter, data: { assetHandle: guidText(mesh) } }).unwrap();
+      world.addComponent(entity, {
+        component: MeshFilter,
+        data: { assetHandle: meshes[item.kind] },
+      }).unwrap();
       world.addComponent(entity, {
         component: MeshRenderer, data: { materials: [], tint: item.tint },
       }).unwrap();
@@ -152,18 +157,19 @@ export const mytown: Plugin.Object<Record<string, never>> = {
     const settings = mergeSettings();
     const engine = new SimulationEngine(settings);
     const handles = new Map<string, EntityHandle>();
+    let meshes: Record<MeshKind, AssetHandle<'mesh'>> | undefined;
     let paused = false;
     let busy = false;
     let accumulator = 0;
     let uiState: MytownHudState = toHudState(null, {
-      phase: engine.phase, error: engine.error, model: engine.model,
+      phase: engine.phase, error: engine.error, model: engine.model, provider: engine.provider,
       lastTickSeconds: engine.lastTickSeconds, thoughts: [], paused,
     });
     let hud: ReturnType<typeof MytownHud.publish> | undefined;
 
     const publishHud = () => {
       uiState = toHudState(engine.state, {
-        phase: engine.phase, error: engine.error, model: engine.model,
+        phase: engine.phase, error: engine.error, model: engine.model, provider: engine.provider,
         lastTickSeconds: engine.lastTickSeconds,
         thoughts: engine.status().thoughts.slice(0, 12).map(t => `#${t.tick} ${t.soul}/${t.agent}：${t.thought}`),
         paused,
@@ -172,6 +178,20 @@ export const mytown: Plugin.Object<Record<string, never>> = {
     };
 
     await ctx.effect(async function* () {
+      if (!host.assets) throw new Error('mytown/simulation requires GameHost.assets');
+      const cubePayload = createPrimitiveMesh('cube');
+      const spherePayload = createPrimitiveMesh('sphere');
+      if (!cubePayload.ok || !spherePayload.ok) {
+        throw new Error('创建 mytown 基础网格失败');
+      }
+      const cube = host.assets.create(cubePayload.value).unwrap();
+      const sphere = host.assets.create(spherePayload.value).unwrap();
+      meshes = { cube, sphere };
+      yield () => {
+        host.assets!.release(cube).unwrap();
+        host.assets!.release(sphere).unwrap();
+      };
+
       hud = host.port ? MytownHud.publish(host.port) : undefined;
       hud?.set(uiState);
       yield () => hud?.dispose();
@@ -204,7 +224,7 @@ export const mytown: Plugin.Object<Record<string, never>> = {
                 .finally(() => { busy = false; publishHud(); });
             }
           }
-          syncEntities(world, engine.state, handles);
+          if (meshes) syncEntities(world, engine.state, handles, meshes);
           publishHud();
         },
       });
@@ -230,6 +250,9 @@ export const mytown: Plugin.Object<Record<string, never>> = {
             await engine.userIntent({ type: 'move', x: command.x, y: command.y });
           } else if (command.kind === 'model') {
             engine.setModel(command.model);
+          } else if (command.kind === 'provider') {
+            if (busy) return;
+            engine.setProvider(command.provider, command.apiKey);
           } else if (command.kind === 'pause') {
             paused = command.paused;
           } else if (command.kind === 'restore') {

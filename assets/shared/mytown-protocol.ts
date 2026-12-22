@@ -6,6 +6,7 @@ export interface MytownHudState {
   readonly phase: string;
   readonly error: string;
   readonly model: string;
+  readonly provider: string;
   readonly tick: number;
   readonly worldName: string;
   readonly keyword: string;
@@ -31,6 +32,7 @@ export type MytownCommand =
   | { kind: 'talk'; agentId: number; text: string }
   | { kind: 'move'; x: number; y: number }
   | { kind: 'model'; model: string }
+  | { kind: 'provider'; provider: 'ollama' | 'openai'; apiKey?: string }
   | { kind: 'pause'; paused: boolean }
   | { kind: 'restore'; state: unknown };
 
@@ -42,17 +44,17 @@ function isCommand(value: unknown): value is MytownCommand {
   if (!value || typeof value !== 'object') return false;
   const obj = value as Record<string, unknown>;
   return typeof obj.kind === 'string' && [
-    'generate', 'command', 'talk', 'move', 'model', 'pause', 'restore',
+    'generate', 'command', 'talk', 'move', 'model', 'provider', 'pause', 'restore',
   ].includes(obj.kind);
 }
 
 export function toHudState(state: WorldState | null, info: {
-  phase: string; error: string; model: string; lastTickSeconds: number;
+  phase: string; error: string; model: string; provider: string; lastTickSeconds: number;
   thoughts: string[]; paused: boolean;
 }): MytownHudState {
   if (!state) {
     return {
-      phase: info.phase, error: info.error, model: info.model, tick: 0,
+      phase: info.phase, error: info.error, model: info.model, provider: info.provider, tick: 0,
       worldName: 'mytown', keyword: '', season: '-', weather: '-', gameTime: '-',
       population: 0, mayor: '-', directive: '', summary: '', climateRules: '',
       lastTickSeconds: info.lastTickSeconds, events: [], dialogues: [],
@@ -60,7 +62,7 @@ export function toHudState(state: WorldState | null, info: {
     };
   }
   return {
-    phase: info.phase, error: info.error, model: info.model, tick: state.tick,
+    phase: info.phase, error: info.error, model: info.model, provider: info.provider, tick: state.tick,
     worldName: state.name, keyword: state.keyword,
     season: state.climate.season, weather: state.climate.weather,
     gameTime: state.game_time.label,

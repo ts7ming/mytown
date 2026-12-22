@@ -7,8 +7,8 @@ const STORAGE_KEY = 'mytown.world.v2';
 const SUGGESTIONS = ['平原', '海岛', '江南', '山林', '沙漠绿洲', '高原湖泊'];
 
 function esc(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/g, c => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  return String(value ?? '').replace(/[&<>"']/g, (c: string) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c
   ));
 }
 
@@ -88,6 +88,12 @@ export function createMytownUi(
     const model = (part('model-text') as HTMLInputElement | null)?.value.trim() ?? '';
     if (model) channel.send({ kind: 'model', model });
   });
+  part('provider-apply')?.addEventListener('click', () => {
+    const provider = (part('provider') as HTMLSelectElement | null)?.value === 'openai'
+      ? 'openai' : 'ollama';
+    const apiKey = (part('api-key') as HTMLInputElement | null)?.value.trim() ?? '';
+    channel.send({ kind: 'provider', provider, apiKey });
+  });
 
   const tabs = ['events', 'dialogues', 'thoughts'] as const;
   for (const tab of tabs) {
@@ -141,6 +147,8 @@ export function createMytownUi(
     if (generate) generate.disabled = state.phase === 'generating';
     const modelInput = part('model-text') as HTMLInputElement | null;
     if (modelInput && document.activeElement !== modelInput) modelInput.value = state.model;
+    const providerSelect = part('provider') as HTMLSelectElement | null;
+    if (providerSelect && document.activeElement !== providerSelect) providerSelect.value = state.provider;
     const list = (name: string, rows: readonly string[]) => {
       const el = part(name);
       if (el) el.innerHTML = rows.map(row => `<li>${esc(row)}</li>`).join('');

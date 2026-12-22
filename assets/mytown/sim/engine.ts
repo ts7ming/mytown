@@ -1,16 +1,16 @@
-import { OllamaClient } from './ollama.ts';
+import { createLLMClient } from './client.ts';
 import { MayorSoul, ResidentSoul, WorldSoul } from './souls.ts';
 import {
   asList, coord, findPassableNear, makeAgent, nextIdOf, normalizeState, num, pathBetween, short,
 } from './state.ts';
 import type {
   Agent, EngineStatus, IntentPayload, IntentResult, JsonObject, LLMClient, LLMResult,
-  SimSettings, ThoughtRecord, UserIntent, WorldState,
+  ModelProvider, SimSettings, ThoughtRecord, UserIntent, WorldState,
 } from './types.ts';
 
 export class SimulationEngine {
   readonly settings: SimSettings;
-  readonly client: LLMClient;
+  client: LLMClient;
   state: WorldState | null = null;
   phase: EngineStatus['phase'] = 'unborn';
   error = '';
@@ -24,19 +24,31 @@ export class SimulationEngine {
 
   constructor(settings: SimSettings, client?: LLMClient, onChange?: (state: WorldState | null) => void) {
     this.settings = settings;
-    this.client = client ?? new OllamaClient(settings);
+    this.client = client ?? createLLMClient(settings);
     this.onChange = onChange;
   }
 
   get model(): string {
-    return this.client instanceof OllamaClient ? this.client.model : this.settings.ollama.model;
+    return this.client.model;
+  }
+
+  get provider(): ModelProvider {
+    return this.client.provider;
   }
 
   setModel(model: string): boolean {
     const value = short(model, 100).trim();
     if (!value) return false;
-    this.settings.ollama.model = value;
+    if (this.client.provider === 'openai') this.settings.openai.model = value;
+    else this.settings.ollama.model = value;
     return true;
+  }
+
+  /** 切换后端并重建客户端；apiKey 仅在 OpenAI 模式下生效。 */
+  setProvider(provider: ModelProvider, apiKey?: string): void {
+    this.settings.provider = provider;
+    if (apiKey !== undefined) this.settings.openai.api_key = short(apiKey, 300).trim();
+    this.client = createLLMClient(this.settings);
   }
 
   status(): EngineStatus {

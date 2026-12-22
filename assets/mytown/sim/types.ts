@@ -2,7 +2,11 @@
 export type TerrainCode = 'g' | 'f' | 'w' | 's' | 'r' | 'm' | 'p' | 'i';
 export type JsonObject = Record<string, unknown>;
 
+export type ModelProvider = 'ollama' | 'openai';
+
 export interface SimSettings {
+  /** 当前使用的模型后端；默认 ollama。 */
+  provider: ModelProvider;
   ollama: {
     base_url: string;
     model: string;
@@ -10,6 +14,15 @@ export interface SimSettings {
     temperature: number;
     num_predict: number;
     think: boolean;
+  };
+  /** OpenAI 兼容模式（如阿里云百炼 compatible-mode）。 */
+  openai: {
+    base_url: string;
+    api_key: string;
+    model: string;
+    timeout: number;
+    temperature: number;
+    max_tokens: number;
   };
   simulation: {
     seconds_per_tick: number;
@@ -136,6 +149,8 @@ export interface LLMResult {
 }
 
 export interface LLMClient {
+  readonly provider: ModelProvider;
+  readonly model: string;
   chat(system: string, user: string): Promise<LLMResult>;
   tags?(): Promise<{ ok: boolean; models: string[]; error?: string }>;
 }

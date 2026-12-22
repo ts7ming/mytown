@@ -18,7 +18,8 @@
 .mt-card form input { flex: 1; font-size: 15px; }
 button {
   background: #0969da; color: #fff; border: 1px solid #d0d7de; border-radius: 6px;
-  padding: 7px 14px; font: 700 13px/1.2 inherit; cursor: pointer;
+  padding: 7px 14px; font-family: inherit; font-size: 13px; font-weight: 700;
+  line-height: 1.2; cursor: pointer;
 }
 button:hover { filter: brightness(1.08); }
 button:disabled { opacity: .6; cursor: wait; }
@@ -64,7 +65,11 @@ button:disabled { opacity: .6; cursor: wait; }
   background: rgba(255,255,255,.92); border: 1px solid #d0d7de; border-radius: 8px; padding: 8px 10px;
 }
 .mt-command input:first-child { flex: 1; }
-.mt-command input[maxlength="60"] { width: 130px; }
+.mt-command input[maxlength="60"] { width: 110px; }
+.mt-command input[type="password"] { width: 170px; }
+.mt-command select {
+  border: 1px solid #d0d7de; border-radius: 5px; padding: 7px 8px; font: inherit; background: #fff;
+}
 .mt-toast {
   position: absolute; left: 50%; top: 100px; transform: translateX(-50%);
   background: #1f2328; color: #fff; padding: 8px 14px; border-radius: 6px; font-size: 12px;

@@ -18,3 +18,5 @@ node_modules/
 .forgeax/
 dist/
 .inspect/
+
+config/llm.local.json
