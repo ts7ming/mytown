@@ -1,0 +1,42 @@
+<section class="mt-genesis" data-ui-part="genesis">
+  <div class="mt-card">
+    <h2>创造一个世界</h2>
+    <p class="mt-muted">输入一个关键词，世界之魂将设计原始地形、资源、种群与气候；镇长将带着现代社会的知识从零建立城镇。</p>
+    <form data-ui-part="genesis-form">
+      <input type="text" maxlength="40" placeholder="例如：平原、海岛、江南、山林" data-ui-part="keyword">
+      <button type="submit" data-ui-part="generate">生成世界</button>
+    </form>
+    <div class="mt-chips" data-ui-part="suggestions"></div>
+    <div class="mt-status" data-ui-part="genesis-status" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="mt-hud" data-ui-part="hud" hidden>
+  <div class="mt-top">
+    <strong data-ui-part="world-name">mytown</strong>
+    <span data-ui-part="tick">Tick 0</span>
+    <span data-ui-part="time">-</span>
+    <span data-ui-part="season">-</span>
+    <span data-ui-part="weather">-</span>
+    <span data-ui-part="population">人口 0</span>
+    <span data-ui-part="mayor">镇长 -</span>
+    <span class="mt-phase" data-ui-part="phase">就绪</span>
+    <button type="button" data-ui-part="pause">暂停</button>
+  </div>
+  <div class="mt-directive" data-ui-part="directive"></div>
+  <div class="mt-bottom">
+    <div class="mt-feed">
+      <div class="mt-tabs"><button type="button" data-ui-part="tab-events" class="mt-on">事件</button><button type="button" data-ui-part="tab-dialogues">对话</button><button type="button" data-ui-part="tab-thoughts">思考</button></div>
+      <ul data-ui-part="events"></ul>
+      <ul data-ui-part="dialogues" hidden></ul>
+      <ul data-ui-part="thoughts" hidden></ul>
+    </div>
+    <form class="mt-command" data-ui-part="command-form">
+      <input type="text" maxlength="300" placeholder="给镇长下一条指令…" data-ui-part="command-text">
+      <button type="submit">传达</button>
+      <input type="text" maxlength="60" placeholder="Ollama 模型" data-ui-part="model-text">
+      <button type="button" data-ui-part="model-apply">切换</button>
+    </form>
+  </div>
+  <div class="mt-toast" data-ui-part="toast" hidden></div>
+</section>

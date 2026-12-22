@@ -1,0 +1,16 @@
+{
+  "name": "forgeax-mytown",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "mytown: LLM-driven world simulation hosted by ForgeAX (天工引擎)",
+  "dependencies": {
+    "@forgeax/engine": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  },
+  "scripts": {
+    "test": "tsx --test tests/sim.test.ts"
+  }
+}
