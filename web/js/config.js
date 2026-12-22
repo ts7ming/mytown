@@ -1,60 +1,25 @@
-const $ = id => document.getElementById(id);
+/* 仅含视觉常量与通用工具，不含任何世界规则。 */
+const TILE_SIZE = 24;
+const FALLBACK_PALETTE = {
+  g: { label: '草地', color: '#a7d18b' },
+  f: { label: '森林', color: '#5c9458' },
+  w: { label: '水域', color: '#6fa8dc' },
+  s: { label: '沙地', color: '#e3d3a3' },
+  r: { label: '岩地', color: '#9ba3ab' },
+  m: { label: '山地', color: '#7b7f85' },
+  p: { label: '沼泽', color: '#8fa876' },
+  i: { label: '雪地', color: '#e8eef2' },
+};
 
+function $(id) { return document.getElementById(id); }
 function esc(value) {
-  return String(value ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[c]);
+  return String(value ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
 }
-
-const PROF_LABELS = {
-  farmer: '农民', chef: '厨师', craftsman: '工匠',
-  gatherer: '采集者', merchant: '商人', scholar: '学者',
-  scientist: '科学家', mayor: '镇长'
-};
-const PROF_COLORS = {
-  farmer: '#1a7f37', chef: '#9a6700', craftsman: '#8250df',
-  gatherer: '#1b7c83', merchant: '#bc4c00', scholar: '#0969da',
-  scientist: '#8250df', mayor: '#d29922'
-};
-const NODE_COLORS = {
-  tree: '#1a7f37', forest: '#116329', ore_vein: '#57606a',
-  water_well: '#0969da', wild_field: '#2da44e'
-};
-
-function renderTable(el, headers, rows) {
-  el.innerHTML = '';
-  const hr = document.createElement('tr');
-  headers.forEach(h => {
-    const th = document.createElement('th');
-    th.textContent = h;
-    hr.appendChild(th);
-  });
-  const thead = document.createElement('thead');
-  thead.appendChild(hr);
-  el.appendChild(thead);
-  const tbody = document.createElement('tbody');
-  rows.forEach(row => {
-    const tr = document.createElement('tr');
-    row.forEach(v => {
-      const td = document.createElement('td');
-      if (v && typeof v === 'object' && v.html) td.innerHTML = v.html;
-      else td.textContent = v;
-      tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
-  el.appendChild(tbody);
-}
-
-function hungerCell(v) {
-  const pct = Math.max(0, Math.min(100, v));
-  const color = pct >= 60 ? 'var(--bad)' : pct >= 30 ? 'var(--warn)' : 'var(--good)';
-  return { html: `<span>${Math.round(v)}</span><div class="bar"><i style="width:${pct}%;background:${color}"></i></div>` };
-}
-
-function eventItems(events, withWho = true) {
-  return events.map(e => {
-    const who = withWho ? `<span class="who">${e.who}</span>` : '';
-    return `<li><span class="t">#${e.tick}</span>${who}${e.action} ${e.detail}</li>`;
-  }).join('');
+function renderTable(rows, columns) {
+  if (!rows.length) return '<tr><td class="tag" colspan="' + columns.length + '">暂无</td></tr>';
+  return rows.map(row => '<tr>' + columns.map(([key, label, render]) =>
+    `<td>${render ? render(row[key], row) : esc(row[key] ?? '-')}</td>`
+  ).join('') + '</tr>').join('');
 }

@@ -1,48 +1,68 @@
-"""入口：默认常驻 Web 模式，--cli 为一次性模拟。"""
+"""入口：默认常驻 Web 模式，--cli 为一次性推演。"""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-from .registry import Registry
-from .world import World
+from .engine import Engine
+from .settings import DEFAULT_SETTINGS_PATH, Settings
+from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG_DIR = ROOT / "config"
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="mytown 世界模拟")
-    parser.add_argument("--cli", action="store_true", help="一次性命令行模拟（默认常驻 Web）")
-    parser.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help="配置目录")
+    parser = argparse.ArgumentParser(description="mytown v2 · 大模型驱动的世界模拟")
+    parser.add_argument("--cli", action="store_true", help="一次性命令行推演（默认常驻 Web）")
+    parser.add_argument("--settings", default=str(DEFAULT_SETTINGS_PATH), help="运行设置路径")
     parser.add_argument("--db", default=None, help="SQLite 路径；Web 默认 world.sqlite3，CLI 默认内存库")
+    parser.add_argument("--keyword", default=None, help="世界关键词（如 平原/海岛/江南/山林）")
+    parser.add_argument("--model", default=None, help="覆盖 Ollama 模型名")
+    parser.add_argument("--reset", action="store_true", help="清空已保存的世界状态")
     parser.add_argument("--host", default="127.0.0.1", help="Web 监听地址")
     parser.add_argument("--port", type=int, default=8000, help="Web 端口")
-    parser.add_argument("--interval", type=float, default=None,
-                        help="每 tick 间隔秒数（默认取 config/world.json 的 simulation.seconds_per_tick）")
-    parser.add_argument("--ticks", type=int, default=60, help="CLI 模式模拟 tick 数")
-    parser.add_argument("--reset", action="store_true", help="重置动态世界状态")
+    parser.add_argument("--interval", type=float, default=None, help="每 tick 间隔秒数")
+    parser.add_argument("--ticks", type=int, default=3, help="CLI 模式推演 tick 数")
     parser.add_argument("--quiet", action="store_true", help="CLI 模式不输出过程状态")
     args = parser.parse_args(argv)
 
+    settings = Settings.load(args.settings)
+    if args.model:
+        settings.set_model(args.model)
+    if args.interval is not None:
+        settings.simulation["seconds_per_tick"] = max(0.05, args.interval)
+    db_path = args.db or (":memory:" if args.cli else "world.sqlite3")
+
     if args.cli:
-        registry = Registry.load(args.config_dir)
-        world = World(registry, db_path=args.db or ":memory:")
-        world.initialize(reset=args.reset)
-        world.run(args.ticks, verbose=not args.quiet)
+        store = Store(db_path)
+        if args.reset:
+            store.reset_state()
+        engine = Engine(settings, store)
+        if engine.state is None and args.keyword:
+            engine.generate_world(args.keyword)
+        if engine.state is None:
+            print("尚无世界。请用 --keyword 指定关键词生成世界。")
+            return
+        for _ in range(max(0, args.ticks)):
+            engine.step()
+            if not args.quiet:
+                s = engine.state
+                print(f"#{s['tick']} {s['climate']['season']}/{s['climate']['weather']} "
+                      f"人口{len(s['agents'])} 场所{len(s['places'])} "
+                      f"| {engine.status()['thoughts'][0]['thought'][:60] if engine.status()['thoughts'] else ''}")
         if not args.quiet:
-            print("--- 最终状态 ---")
-            world.print_status()
+            print("--- 世界概况 ---")
+            print(engine.state["summary"])
+        store.close()
         return
 
     from .server import serve
-    registry = Registry.load(args.config_dir)
-    interval = args.interval
-    if interval is None:
-        interval = float(registry.simulation.get("seconds_per_tick", 15.0))
-    serve(args.config_dir, args.db or "world.sqlite3", args.host, args.port,
-          interval, args.reset)
-
-
-if __name__ == "__main__":
-    main()
+    if args.reset or args.keyword:
+        store = Store(db_path)
+        if args.reset:
+            store.reset_state()
+        if args.keyword:
+            Engine(settings, store).generate_world(args.keyword)
+        store.close()
+    serve(settings, db_path, args.host, args.port,
+          float(settings.simulation["seconds_per_tick"]))

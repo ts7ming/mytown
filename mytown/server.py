@@ -1,17 +1,18 @@
-"""常驻 Web 服务：后台推进世界，提供状态 API 与静态前端。"""
+"""常驻 Web 服务：后台推进世界，提供视图契约 API 与静态前端。"""
 from __future__ import annotations
 
 import json
 import mimetypes
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .registry import Registry
-from .world import World
+from .engine import Engine
+from .settings import Settings
+from .snapshot import build_view
+from .store import Store
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 STATIC_TYPES = {
@@ -19,155 +20,97 @@ STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
 }
+HEALTH_TTL = 10.0
 
 
 class WorldApp:
-    def __init__(self, registry: Registry, db_path: str, tick_seconds: float = 1.0,
-                 reset: bool = False):
-        self.world = World(registry, db_path)
-        self.world.initialize(reset=reset)
-        self.tick_seconds = max(0.05, float(tick_seconds))
+    def __init__(self, settings: Settings, db_path: str, tick_seconds: float = 20.0):
+        self.settings = settings
+        self.settings.simulation["seconds_per_tick"] = max(0.05, float(tick_seconds))
+        self.engine = Engine(settings, Store(db_path))
         self.running = True
         self.lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._cache_lock = threading.Lock()
-        self._state_cache: Optional[Dict[str, Any]] = None
+        self._cache: Optional[Dict[str, Any]] = None
         self._revision = 0
-        self._last_tick_seconds = 0.0
-        self._publish_snapshot()
+        self._health_time = 0.0
+        self._health: Dict[str, Any] = {}
+        self.publish()
 
-    def _build_snapshot_locked(self) -> None:
-        state = self.world.snapshot(self.running)
+    def _build(self) -> None:
+        view = build_view(self.engine, self.running)
         self._revision += 1
-        state["revision"] = self._revision
-        state["server"] = {
-            "tick_seconds": self.tick_seconds,
-            "last_tick_seconds": round(self._last_tick_seconds, 2),
+        view["revision"] = self._revision
+        view["server"] = {
+            "tick_seconds": self.settings.simulation["seconds_per_tick"],
+            "last_tick_seconds": self.engine.last_tick_seconds,
         }
         with self._cache_lock:
-            self._state_cache = state
+            self._cache = view
 
-    def _publish_snapshot(self) -> None:
+    def publish(self) -> None:
         with self.lock:
-            self._build_snapshot_locked()
+            self._build()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="world-ticker")
         self._thread.start()
 
     def _loop(self) -> None:
+        interval = float(self.settings.simulation["seconds_per_tick"])
         while not self._stop_event.is_set():
-            if self._stop_event.wait(self.tick_seconds):
+            if self._stop_event.wait(interval):
                 break
-            if self.running:
-                with self.lock:
-                    started = time.perf_counter()
-                    self.world.step()
-                    self._last_tick_seconds = time.perf_counter() - started
-                    self._build_snapshot_locked()
+            if not self.running or self.engine.state is None:
+                continue
+            if self.engine.phase in ("generating", "thinking"):
+                continue
+            with self.lock:
+                try:
+                    self.engine.step()
+                except Exception:
+                    pass
+                self._build()
 
-    def is_running(self) -> bool:
-        return self.running
+    def view(self) -> Dict[str, Any]:
+        with self._cache_lock:
+            return self._cache or {}
 
     def set_running(self, value: bool) -> None:
         with self.lock:
             self.running = bool(value)
-            self._build_snapshot_locked()
+            self._build()
 
-    def snapshot(self) -> Dict[str, Any]:
-        """API 直接读缓存，避免前端在模型思考期间被世界锁阻塞。"""
-        with self._cache_lock:
-            if self._state_cache is None:
-                placeholder: Dict[str, Any] = {}
-            else:
-                placeholder = self._state_cache
-        if placeholder:
-            return placeholder
-        self._publish_snapshot()
-        with self._cache_lock:
-            return self._state_cache or {}
-
-    def mind(self, agent_id: int) -> Dict[str, Any]:
+    def intent(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
-            return self.world.mind.mind_for(agent_id)
-
-    def set_soul(self, agent_id: int, name: str) -> str:
-        with self.lock:
-            result = self.world.set_soul(agent_id, name)
-            self._build_snapshot_locked()
+            try:
+                result = self.engine.user_intent(payload)
+            except Exception as exc:
+                result = {"ok": False, "message": str(exc)[:300]}
+            self._build()
             return result
 
-    def set_all_souls(self, name: str) -> int:
+    def set_model(self, model: str) -> Dict[str, Any]:
         with self.lock:
-            result = self.world.set_all_souls(name)
-            self._build_snapshot_locked()
-            return result
+            ok = self.engine.set_model(model)
+            self._build()
+            return {"ok": ok, "model": self.settings.model}
 
-    def set_model(self, model: str) -> int:
-        with self.lock:
-            result = self.world.mind.set_model(model)
-            self._build_snapshot_locked()
-            return result
-
-    def issue_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            result = self.world.issue_build_order(
-                str(payload.get("kind", "")), payload.get("x"), payload.get("y"),
-                payload.get("place_kind"), payload.get("label"),
-            )
-            self._build_snapshot_locked()
-            return result
-
-    def user_action(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            result = self.world.user_action(payload)
-            self._build_snapshot_locked()
-            return result
-
-    def respond_appointment(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            result = self.world.respond_appointment(
-                int(payload.get("appointment_id") or 0), bool(payload.get("accept"))
-            )
-            self._build_snapshot_locked()
-            return result
-
-    def set_agent_mode(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            ok = self.world.set_agent_mode(
-                int(payload.get("agent_id") or 0), str(payload.get("mode", ""))
-            )
-            self._build_snapshot_locked()
-            return {"ok": ok, "message": "模式已更新" if ok else "模式无效或居民不存在"}
-
-    def model_health(self) -> Dict[str, Any]:
-        """探测 Ollama 服务健康状态与可用模型，供后台面板展示。"""
-        config = self.world.registry.mind.get("ollama", {})
-        base_url = str(config.get("base_url", "http://127.0.0.1:11434")).rstrip("/")
-        result: Dict[str, Any] = {
-            "ok": False, "base_url": base_url,
-            "models": [], "error": "", "current": config.get("model", ""),
-        }
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/tags", timeout=2) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            result["models"] = sorted(
-                str(model.get("name", "")) for model in data.get("models", []) if model.get("name")
-            )
-            result["ok"] = True
-            result["current"] = self.world.registry.mind.get("ollama", {}).get("model", "")
-        except Exception as exc:
-            result["error"] = str(exc)[:160]
-        return result
+    def health(self) -> Dict[str, Any]:
+        now = time.monotonic()
+        if now - self._health_time > HEALTH_TTL:
+            self._health = self.engine.client.tags()
+            self._health_time = now
+        return {**self._health, "current": self.settings.model}
 
     def close(self) -> None:
-        self.set_running(False)
         self._stop_event.set()
         if self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=10)
+            self._thread.join(timeout=5)
         with self.lock:
-            self.world.db.close()
+            self.engine.store.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -185,8 +128,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, payload: Dict[str, Any], status: int = 200) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self._send(status, body, "application/json; charset=utf-8")
+        self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _body(self) -> Dict[str, Any]:
+        length = int(self.headers.get("Content-Length", 0))
+        data = json.loads(self.rfile.read(length) or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("payload must be an object")
+        return data
 
     def _static(self, relative: str) -> None:
         path = (WEB_DIR / relative).resolve()
@@ -199,17 +149,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0].lstrip("/") or "index.html"
         if path == "api/state":
-            self._json(self.app.snapshot())
-        elif path == "api/souls":
-            self._json({"souls": self.app.world.soul_names()})
+            self._json(self.app.view())
         elif path == "api/model/health":
-            self._json(self.app.model_health())
-        elif path.startswith("api/mind/"):
-            try:
-                agent_id = int(path.rsplit("/", 1)[1])
-                self._json(self.app.mind(agent_id))
-            except (ValueError, KeyError):
-                self._json({"error": "invalid agent"}, 400)
+            self._json(self.app.health())
         elif path == "favicon.ico":
             self._send(204, b"", "text/plain")
         else:
@@ -223,78 +165,38 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/resume":
             self.app.set_running(True)
             self._json({"running": True})
-        elif path == "/api/souls":
+        elif path == "/api/intents":
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                name = str(payload["soul"])
-                updated = self.app.set_all_souls(name)
-                self._json({"soul": name, "updated": updated})
-            except (KeyError, TypeError, ValueError):
-                self._json({"error": "soul is required"}, 400)
-        elif path == "/api/soul":
+                self._json(self.app.intent(self._body()))
+            except (ValueError, TypeError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
+        elif path == "/api/generate":
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                agent_id = int(payload["agent_id"])
-                name = str(payload["soul"])
-                soul = self.app.set_soul(agent_id, name)
-                self._json({"agent_id": agent_id, "soul": soul})
-            except (KeyError, TypeError, ValueError):
-                self._json({"error": "agent_id and soul are required"}, 400)
+                payload = self._body()
+                self._json(self.app.intent({"type": "generate", "keyword": payload.get("keyword", "")}))
+            except (ValueError, TypeError):
+                self._json({"ok": False, "message": "请求格式无效"}, 400)
         elif path == "/api/model":
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                model = str(payload["model"])
-                updated = self.app.set_model(model)
-                self._json({"model": model, "updated": updated})
-            except (KeyError, TypeError, ValueError):
-                self._json({"error": "model is required"}, 400)
-        elif path == "/api/order":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                self._json(self.app.issue_order(payload))
-            except (TypeError, ValueError):
-                self._json({"ok": False, "message": "请求格式无效"}, 400)
-        elif path == "/api/user/action":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                self._json(self.app.user_action(payload))
-            except (TypeError, ValueError):
-                self._json({"ok": False, "message": "请求格式无效"}, 400)
-        elif path == "/api/user/appoint":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                self._json(self.app.respond_appointment(payload))
-            except (TypeError, ValueError):
-                self._json({"ok": False, "message": "请求格式无效"}, 400)
-        elif path == "/api/agent/mode":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                self._json(self.app.set_agent_mode(payload))
-            except (TypeError, ValueError):
+                self._json(self.app.set_model(str(self._body().get("model", ""))))
+            except (ValueError, TypeError):
                 self._json({"ok": False, "message": "请求格式无效"}, 400)
         else:
             self._json({"error": "not found"}, 404)
 
 
-def serve(config_dir: str, db_path: str, host: str = "127.0.0.1", port: int = 8000,
-          tick_seconds: float = 15.0, reset: bool = False) -> None:
+def serve(settings: Settings, db_path: str, host: str = "127.0.0.1",
+          port: int = 8000, tick_seconds: float = 20.0) -> None:
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    registry = Registry.load(config_dir)
-    app = WorldApp(registry, db_path, tick_seconds, reset=reset)
+    app = WorldApp(settings, db_path, tick_seconds)
     Handler.app = app
     app.start()
 
     httpd = ThreadingHTTPServer((host, port), Handler)
-    print(f"{registry.rules['name']}已启动: http://{host}:{port}")
-    print(f"每 {app.tick_seconds}s 推进一个 tick | 数据文件: {db_path} | Ctrl+C 停止")
+    print(f"mytown v2 已启动: http://{host}:{port}")
+    print(f"模型: {settings.model} | 每 {app.settings.simulation['seconds_per_tick']}s 一个 tick "
+          f"| 数据文件: {db_path} | Ctrl+C 停止")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
