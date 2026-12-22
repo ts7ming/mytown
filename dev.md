@@ -17,7 +17,7 @@
 | `v2-python` | `d2ba44f` | 大模型驱动的 Python + 自研 Canvas/Web 版本 |
 | `main` | `cbb9d42` 起 | 当前：移植到 ForgeAX 的 TypeScript 版本 |
 
-**不要从 v1 或 v2-python 拷贝规则代码回来。** 需求文档 `new.md` 明确要求“不受当前文档和配置的限制”“所有逻辑由大模型智能分析生成”。
+**不要从 v1 或 v2-python 拷贝规则代码回来。** 原始需求明确要求“不受当前文档和配置的限制”“所有逻辑由大模型智能分析生成”。
 
 ## 3. 技术栈与运行
 
@@ -49,7 +49,7 @@
 | `assets/ui/ui.pack.ts` | UI 插件 | config 同时含 `guide` 与 `town` 两个 UI 资产 |
 | `tests/sim.test.ts` | 假模型客户端的离线回归测试 | 5 项：JSON 提取、创世、tick、用户意图、恢复 |
 
-官方模板的 `scene.pack.ts`、`assets/camera/`、`assets/player/`、`assets/shaders/`、`docs/` 等保持原样：场景、相机、第三人称玩家、光照由引擎提供。
+官方模板的 `scene.pack.ts`、`assets/camera/`、`assets/player/`、`assets/shaders/` 等保持原样：场景、相机、第三人称玩家、光照由引擎提供。
 
 ## 5. 数据流（读代码时按这个顺序）
 
